@@ -11,12 +11,13 @@ use time::Duration;
 use time::UtcDateTime;
 use typst_kit::diagnostics;
 use typst_kit::diagnostics::DiagnosticFormat;
+use tytanic_core::AsTestRef;
 use tytanic_core::Project;
+use tytanic_core::TestRef;
 use tytanic_core::doc::compare;
 use tytanic_core::doc::compare::PageError;
 use tytanic_core::suite::SuiteResult;
 use tytanic_core::test::Stage;
-use tytanic_core::test::Test;
 use tytanic_core::test::TestResult;
 use tytanic_utils::fmt::Term;
 
@@ -254,12 +255,17 @@ impl Reporter<'_, '_> {
     }
 
     /// Report a test result and show supplementary information.
-    pub fn report_test_result(
+    pub fn report_test_result<T>(
         &self,
         project: &Project,
-        test: &Test,
+        test: T,
         result: &TestResult,
-    ) -> eyre::Result<()> {
+    ) -> eyre::Result<()>
+    where
+        T: AsTestRef,
+    {
+        let test = test.as_test_ref();
+
         let (annot, color) = match result.stage() {
             Stage::Skipped => ("skip", Color::Yellow),
             Stage::Filtered => ("filter", Color::Yellow),
@@ -282,8 +288,9 @@ impl Reporter<'_, '_> {
         writeln!(w)?;
 
         let world = match test {
-            Test::Unit(test) => self.providers.unit_world(project, test, false),
-            Test::Template(test) => self.providers.template_world(project, test),
+            TestRef::Unit(test) => self.providers.unit_world(project, test, false),
+            TestRef::Template(test) => self.providers.template_world(project, test),
+            TestRef::Doc(_) => unimplemented!("doc tests are not yet supported"),
         };
 
         diagnostics::emit(&mut w, &world, result.warnings(), self.format)?;

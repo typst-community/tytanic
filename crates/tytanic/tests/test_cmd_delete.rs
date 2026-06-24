@@ -49,3 +49,19 @@ fn test_new_delete_alias() {
     --- END
     ");
 }
+
+#[test]
+fn test_delete_template() {
+    let env = fixture::Environment::default_package();
+    let res = env.run_tytanic(["delete", "@template"]);
+
+    insta::assert_snapshot!(res.output(), @r"
+    --- CODE: 2
+    --- STDOUT:
+
+    --- STDERR:
+    error: Cannot delete template test
+
+    --- END
+    ");
+}

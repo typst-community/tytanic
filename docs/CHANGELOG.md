@@ -7,6 +7,9 @@
 - The Typst testing extensions such as `catch` and `assert-panic` are now available as a library for other projects
 - Tests are now run in parallel and reported in the order they finish in, use `--jobs 1` to run them one after another
 - Update MSRV to `1.100`
+- The `tests` field in the output of `tt status --json` has been renamed to `unit_tests` for forwards compatibility
+- `tt new` now reports a parsing failure right away when given a template test identifier instead of an operation failure
+- `tt list` now reports template tests after unit tests
 
 ## Fixes
 

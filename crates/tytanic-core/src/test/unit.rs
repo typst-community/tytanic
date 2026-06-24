@@ -1,6 +1,5 @@
-//! Test loading and on-disk manipulation.
+//! Unit tests.
 
-use std::fmt::Debug;
 use std::fs;
 use std::fs::File;
 use std::io;
@@ -20,12 +19,13 @@ use typst::syntax::VirtualPath;
 use typst::syntax::VirtualRoot;
 
 use super::Annotation;
-use super::Id;
 use super::ParseAnnotationError;
+use super::ParseIdError;
+use super::UnitId;
+use crate::Project;
 use crate::doc;
 use crate::doc::Document;
 use crate::doc::SaveError;
-use crate::project::Project;
 use crate::project::vcs;
 
 // NOTE(tinger): The order of ignoring and deleting/creating documents is not
@@ -33,16 +33,9 @@ use crate::project::vcs;
 // and auto snapshotting.
 //
 // This is currently untested though.
-
-/// The default test input as source code.
-pub const DEFAULT_TEST_INPUT: &str = include_str!("default-test.typ");
-
-/// The default test output as an encoded PNG.
-pub const DEFAULT_TEST_OUTPUT: &[u8] = include_bytes!("default-test.png");
-
-/// References for a test.
+/// References for a unit test.
 #[derive(Debug, Clone)]
-pub enum Reference {
+pub enum UnitReference {
     /// An ephemeral reference script used to compile the reference document on
     /// the fly.
     Ephemeral(EcoString),
@@ -53,133 +46,559 @@ pub enum Reference {
         doc: Document,
 
         /// The optimization options to use when storing the document, `None`
-        /// disabled optimization.
+        /// disables optimization.
         opt: Option<Box<oxipng::Options>>,
     },
 }
 
-/// The kind of a unit test.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Kind {
-    /// Test is compared to ephemeral references, these are compiled on the fly
-    /// from a reference script.
-    Ephemeral,
-
-    /// Test is compared to persistent references, these are pre-compiled and
-    /// loaded for comparison.
-    Persistent,
-
-    /// Test is only compiled.
-    CompileOnly,
-}
-
-impl Kind {
-    /// Whether this kind is ephemeral.
-    pub fn is_ephemeral(self) -> bool {
-        matches!(self, Kind::Ephemeral)
-    }
-
-    /// Whether this kind is persistent.
-    pub fn is_persistent(self) -> bool {
-        matches!(self, Kind::Persistent)
-    }
-
-    /// Whether this kind is compile-only.
-    pub fn is_compile_only(self) -> bool {
-        matches!(self, Kind::CompileOnly)
-    }
-
-    /// Returns a kebab-case string representing this kind.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Kind::Ephemeral => "ephemeral",
-            Kind::Persistent => "persistent",
-            Kind::CompileOnly => "compile-only",
-        }
-    }
-}
-
-impl Reference {
+impl UnitReference {
     /// The kind of this reference.
-    pub fn kind(&self) -> Kind {
+    pub fn kind(&self) -> UnitKind {
         match self {
-            Self::Ephemeral(_) => Kind::Ephemeral,
-            Self::Persistent { doc: _, opt: _ } => Kind::Persistent,
+            Self::Ephemeral(_) => UnitKind::Ephemeral,
+            Self::Persistent { .. } => UnitKind::Persistent,
         }
     }
 }
+/// A unit test.
+#[derive(Clone)]
+pub enum UnitTest {
+    /// A compile-only unit test.
+    CompileOnly(CompileOnlyUnitTest),
 
-/// A standalone test script and its associated documents.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Test {
-    id: Id,
-    kind: Kind,
-    annotations: EcoVec<Annotation>,
+    /// An ephemeral unit test.
+    Ephemeral(EphemeralUnitTest),
+
+    /// A persistent unit test.
+    Persistent(PersistentUnitTest),
 }
 
-impl Test {
-    /// Creates a new test with no annotations.
-    pub fn new(id: Id, kind: Kind) -> Self {
-        Self {
-            id,
-            kind,
-            annotations: eco_vec![],
+impl UnitTest {
+    /// Creates a new unit test.
+    pub fn new<I>(id: I, kind: UnitKind) -> Self
+    where
+        I: Into<UnitId>,
+    {
+        match kind {
+            UnitKind::CompileOnly => UnitTest::CompileOnly(CompileOnlyUnitTest::new(id)),
+            UnitKind::Ephemeral => UnitTest::Ephemeral(EphemeralUnitTest::new(id)),
+            UnitKind::Persistent => UnitTest::Persistent(PersistentUnitTest::new(id)),
         }
     }
 
-    /// Attempt to load a test, returns `None` if no test could be found.
+    /// Creates a new unit test from an untyped identifier.
+    ///
+    /// # Errors
+    /// Returns an error if the identifier is invalid.
+    pub fn try_new<S>(id: S, kind: UnitKind) -> Result<Self, ParseIdError>
+    where
+        S: Into<EcoString> + AsRef<str>,
+    {
+        Ok(match kind {
+            UnitKind::CompileOnly => UnitTest::CompileOnly(CompileOnlyUnitTest::try_new(id)?),
+            UnitKind::Ephemeral => UnitTest::Ephemeral(EphemeralUnitTest::try_new(id)?),
+            UnitKind::Persistent => UnitTest::Persistent(PersistentUnitTest::try_new(id)?),
+        })
+    }
+
+    /// Creates a new compile-only unit test.
+    pub fn new_compile_only<I>(id: I) -> Self
+    where
+        I: Into<UnitId>,
+    {
+        Self::new(id, UnitKind::CompileOnly)
+    }
+    /// Creates a new compile-only unit test from an untyped identifier.
+    ///
+    /// # Errors
+    /// Returns an error if the identifier is invalid.
+    pub fn try_new_compile_only<S>(id: S) -> Result<Self, ParseIdError>
+    where
+        S: Into<EcoString> + AsRef<str>,
+    {
+        Self::try_new(id, UnitKind::CompileOnly)
+    }
+
+    /// Creates a new ephemeral unit test.
+    pub fn new_ephemeral<I>(id: I) -> Self
+    where
+        I: Into<UnitId>,
+    {
+        Self::new(id, UnitKind::Ephemeral)
+    }
+    /// Creates a new ephemeral unit test from an untyped identifier.
+    ///
+    /// # Errors
+    /// Returns an error if the identifier is invalid.
+    pub fn try_new_ephemeral<S>(id: S) -> Result<Self, ParseIdError>
+    where
+        S: Into<EcoString> + AsRef<str>,
+    {
+        Self::try_new(id, UnitKind::Ephemeral)
+    }
+
+    /// Creates a new persistent unit test.
+    pub fn new_persistent<I>(id: I) -> Self
+    where
+        I: Into<UnitId>,
+    {
+        Self::new(id, UnitKind::Persistent)
+    }
+
+    /// Creates a new persistent unit test from an untyped identifier.
+    ///
+    /// # Errors
+    /// Returns an error if the identifier is invalid.
+    pub fn try_new_persistent<S>(id: S) -> Result<Self, ParseIdError>
+    where
+        S: Into<EcoString> + AsRef<str>,
+    {
+        Self::try_new(id, UnitKind::Persistent)
+    }
+
+    /// Attempts to load the unit test for the given project.
     #[tracing::instrument(skip(project))]
-    pub fn load(project: &Project, id: Id) -> Result<Option<Test>, LoadError> {
+    pub fn load<I>(project: &Project, id: I) -> Result<Self, UnitTestLoadError>
+    where
+        I: Into<UnitId> + std::fmt::Debug,
+    {
+        let id = id.into();
         let test_script = project.unit_test_script(&id);
 
         if !test_script.try_exists()? {
-            return Ok(None);
+            return Err(UnitTestLoadError::NotFound(id));
         }
 
         let kind = if project.unit_test_ref_script(&id).try_exists()? {
-            Kind::Ephemeral
+            UnitKind::Ephemeral
         } else if project.unit_test_ref_dir(&id).try_exists()? {
-            Kind::Persistent
+            UnitKind::Persistent
         } else {
-            Kind::CompileOnly
+            UnitKind::CompileOnly
         };
 
         let annotations = Annotation::collect(&fs::read_to_string(test_script)?)?;
 
-        Ok(Some(Test {
-            id,
-            kind,
-            annotations,
-        }))
+        Ok(match kind {
+            UnitKind::CompileOnly => Self::CompileOnly(CompileOnlyUnitTest { id, annotations }),
+            UnitKind::Ephemeral => Self::Ephemeral(EphemeralUnitTest { id, annotations }),
+            UnitKind::Persistent => Self::Persistent(PersistentUnitTest { id, annotations }),
+        })
+    }
+
+    /// Creates a new test on disk, the kind is inferred from the passed
+    /// reference and annotations are parsed from the test script.
+    ///
+    /// # Panics
+    /// Panics if the given id is the template test id.
+    #[tracing::instrument(skip(project, source, reference))]
+    pub fn create<I>(
+        project: &Project,
+        id: I,
+        source: &str,
+        reference: Option<UnitReference>,
+    ) -> Result<Self, CreateError>
+    where
+        I: Into<UnitId> + std::fmt::Debug,
+    {
+        let id = id.into();
+        let test_dir = project.unit_test_dir(&id);
+        tytanic_utils::fs::create_dir(test_dir, true)?;
+
+        let mut file = File::options()
+            .write(true)
+            .create_new(true)
+            .open(project.unit_test_script(&id))?;
+
+        file.write_all(source.as_bytes())?;
+
+        let annotations = Annotation::collect(source)?;
+
+        let this = match reference.as_ref().map(UnitReference::kind) {
+            None | Some(UnitKind::CompileOnly) => {
+                Self::CompileOnly(CompileOnlyUnitTest { id, annotations })
+            }
+            Some(UnitKind::Ephemeral) => Self::Ephemeral(EphemeralUnitTest { id, annotations }),
+            Some(UnitKind::Persistent) => Self::Persistent(PersistentUnitTest { id, annotations }),
+        };
+
+        match reference {
+            Some(UnitReference::Ephemeral(reference)) => {
+                this.create_reference_script(project, reference.as_str())?;
+            }
+            Some(UnitReference::Persistent {
+                doc: reference,
+                opt: options,
+            }) => {
+                this.create_reference_document(project, &reference, options.as_deref())?;
+            }
+            None => {}
+        }
+
+        Ok(this)
     }
 }
 
-impl Test {
-    /// The id of this test.
-    pub fn id(&self) -> &Id {
-        &self.id
+impl UnitTest {
+    /// The identifier of this test.
+    pub fn id(&self) -> &UnitId {
+        self.as_unit_test_ref().id()
     }
 
-    /// The kind of this test.
-    pub fn kind(&self) -> Kind {
-        self.kind
+    /// The unit test kind.
+    pub fn kind(&self) -> UnitKind {
+        self.as_unit_test_ref().kind()
     }
 
     /// This test's annotations.
     pub fn annotations(&self) -> &[Annotation] {
-        &self.annotations
+        self.as_unit_test_ref().annotations()
     }
 
-    /// Whether this test has a `skip` annotation.
+    /// Whether this test has a skip annotation.
     pub fn is_skip(&self) -> bool {
-        self.annotations.contains(&Annotation::Skip)
+        self.as_unit_test_ref().is_skip()
     }
 
     /// The additional inputs for this unit test.
     pub fn inputs(&self, project: &Project) -> Dict {
+        self.as_unit_test_ref().inputs(project)
+    }
+}
+
+impl UnitTest {
+    /// Creates the temporary directories of this test.
+    ///
+    /// See [`UnitTestRef::create_temporary_directories`].
+    pub fn create_temporary_directories(
+        &self,
+        project: &Project,
+    ) -> Result<(), vcs::IgnoreDirectoryError> {
+        self.as_unit_test_ref()
+            .create_temporary_directories(project)
+    }
+
+    /// Creates the test script of this test, this will truncate the file if it
+    /// already exists.
+    pub fn create_script(&self, project: &Project, source: &str) -> io::Result<()> {
+        self.as_unit_test_ref().create_script(project, source)
+    }
+
+    /// Creates reference script of this test, this will truncate the file if it
+    /// already exists.
+    pub fn create_reference_script(&self, project: &Project, source: &str) -> io::Result<()> {
+        self.as_unit_test_ref()
+            .create_reference_script(project, source)
+    }
+
+    /// Creates the persistent reference document of this test.
+    pub fn create_reference_document(
+        &self,
+        project: &Project,
+        reference: &Document,
+        optimize_options: Option<&oxipng::Options>,
+    ) -> Result<(), SaveError> {
+        self.as_unit_test_ref()
+            .create_reference_document(project, reference, optimize_options)
+    }
+
+    /// Deletes all directories and scripts of this test.
+    pub fn delete(&self, project: &Project) -> io::Result<()> {
+        self.as_unit_test_ref().delete(project)
+    }
+
+    /// Deletes the temporary directories of this test.
+    pub fn delete_temporary_directories(&self, project: &Project) -> io::Result<()> {
+        self.as_unit_test_ref()
+            .delete_temporary_directories(project)
+    }
+
+    /// Deletes the test script of this test.
+    pub fn delete_script(&self, project: &Project) -> io::Result<()> {
+        self.as_unit_test_ref().delete_script(project)
+    }
+
+    /// Deletes reference script of this test.
+    pub fn delete_reference_script(&self, project: &Project) -> io::Result<()> {
+        self.as_unit_test_ref().delete_reference_script(project)
+    }
+
+    /// Deletes persistent reference document of this test.
+    pub fn delete_reference_document(&self, project: &Project) -> io::Result<()> {
+        self.as_unit_test_ref().delete_reference_document(project)
+    }
+}
+
+impl UnitTest {
+    /// Removes any previous references, if they exist and creates a reference
+    /// script by copying the test script. The variant is changed to
+    /// [`UnitTest::Ephemeral`].
+    #[tracing::instrument(skip(project))]
+    pub fn make_ephemeral(&mut self, project: &Project) -> io::Result<()> {
+        let id = self.id().clone();
+
+        // Ensure deletion is recorded before ignore file is updated.
+        self.delete_reference_script(project)?;
+        self.delete_reference_document(project)?;
+
+        // Copy references after ignore file is updated.
+        std::fs::copy(
+            project.unit_test_script(&id),
+            project.unit_test_ref_script(&id),
+        )?;
+
+        let annotations = self.annotations_owned();
+        *self = Self::Ephemeral(EphemeralUnitTest { id, annotations });
+
+        Ok(())
+    }
+
+    /// Removes any previous references, if they exist and creates persistent
+    /// references from the given pages. The variant is changed to
+    /// [`UnitTest::Persistent`].
+    #[tracing::instrument(skip(project, reference, optimize_options))]
+    pub fn make_persistent(
+        &mut self,
+        project: &Project,
+        reference: &Document,
+        optimize_options: Option<&oxipng::Options>,
+    ) -> Result<(), SaveError> {
+        let id = self.id().clone();
+
+        // Ensure deletion/creation is recorded before ignore file is updated.
+        self.delete_reference_script(project)?;
+
+        let annotations = self.annotations_owned();
+        *self = Self::Persistent(PersistentUnitTest { id, annotations });
+
+        self.create_reference_document(project, reference, optimize_options)?;
+
+        Ok(())
+    }
+
+    /// Removes any previous references, if they exist. The variant is changed
+    /// to [`UnitTest::CompileOnly`].
+    #[tracing::instrument(skip(project))]
+    pub fn make_compile_only(&mut self, project: &Project) -> io::Result<()> {
+        let id = self.id().clone();
+
+        // Ensure deletion is recorded before ignore file is updated.
+        self.delete_reference_document(project)?;
+        self.delete_reference_script(project)?;
+
+        let annotations = self.annotations_owned();
+        *self = Self::CompileOnly(CompileOnlyUnitTest { id, annotations });
+
+        Ok(())
+    }
+
+    fn annotations_owned(&self) -> EcoVec<Annotation> {
+        match self {
+            Self::CompileOnly(test) => test.annotations.clone(),
+            Self::Ephemeral(test) => test.annotations.clone(),
+            Self::Persistent(test) => test.annotations.clone(),
+        }
+    }
+}
+
+impl UnitTest {
+    /// Loads the test script source of this test.
+    pub fn load_source(&self, project: &Project) -> io::Result<Source> {
+        self.as_unit_test_ref().load_source(project)
+    }
+
+    /// Loads the reference test script source of this test, if this test is
+    /// ephemeral.
+    pub fn load_reference_source(&self, project: &Project) -> io::Result<Option<Source>> {
+        self.as_unit_test_ref().load_reference_source(project)
+    }
+
+    /// Loads the test document of this test.
+    pub fn load_document(&self, project: &Project) -> Result<Document, doc::LoadError> {
+        self.as_unit_test_ref().load_document(project)
+    }
+
+    /// Loads the persistent reference document of this test.
+    pub fn load_reference_document(&self, project: &Project) -> Result<Document, doc::LoadError> {
+        self.as_unit_test_ref().load_reference_document(project)
+    }
+}
+
+impl UnitTest {
+    /// Returns the inner compile-only test or `None` if this is another
+    /// variant.
+    pub fn as_compile_only(&self) -> Option<&CompileOnlyUnitTest> {
+        match self {
+            Self::CompileOnly(test) => Some(test),
+            _ => None,
+        }
+    }
+
+    /// Whether the inner test is a compile-only test.
+    pub fn is_compile_only(&self) -> bool {
+        self.as_compile_only().is_some()
+    }
+
+    /// Returns the inner ephemeral test or `None` if this is another variant.
+    pub fn as_ephemeral(&self) -> Option<&EphemeralUnitTest> {
+        match self {
+            Self::Ephemeral(test) => Some(test),
+            _ => None,
+        }
+    }
+
+    /// Whether the inner test is a ephemeral test.
+    pub fn is_ephemeral(&self) -> bool {
+        self.as_ephemeral().is_some()
+    }
+
+    /// Returns the inner persistent test or `None` if this is another variant.
+    pub fn as_persistent(&self) -> Option<&PersistentUnitTest> {
+        match self {
+            Self::Persistent(test) => Some(test),
+            _ => None,
+        }
+    }
+
+    /// Whether the inner test is a persistent test.
+    pub fn is_persistent(&self) -> bool {
+        self.as_persistent().is_some()
+    }
+}
+
+impl std::fmt::Debug for UnitTest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CompileOnly(test) => std::fmt::Debug::fmt(&test, f),
+            Self::Ephemeral(test) => std::fmt::Debug::fmt(&test, f),
+            Self::Persistent(test) => std::fmt::Debug::fmt(&test, f),
+        }
+    }
+}
+
+impl From<UnitTestRef<'_>> for UnitTest {
+    fn from(value: UnitTestRef<'_>) -> Self {
+        match value {
+            UnitTestRef::CompileOnly(test) => Self::CompileOnly(test.clone()),
+            UnitTestRef::Ephemeral(test) => Self::Ephemeral(test.clone()),
+            UnitTestRef::Persistent(test) => Self::Persistent(test.clone()),
+        }
+    }
+}
+
+/// A cheap conversion into a [`UnitTestRef`], similar to [`AsRef`].
+///
+/// This allows accepting [`UnitTest`], [`UnitTestRef`],
+/// [`CompileOnlyUnitTest`], [`EphemeralUnitTest`], [`PersistentUnitTest`] or
+/// references thereof uniformly.
+pub trait AsUnitTestRef {
+    /// Returns a [`UnitTestRef`] borrowing the test.
+    fn as_unit_test_ref(&self) -> UnitTestRef<'_>;
+}
+
+impl<T> AsUnitTestRef for &T
+where
+    T: AsUnitTestRef + ?Sized,
+{
+    fn as_unit_test_ref(&self) -> UnitTestRef<'_> {
+        T::as_unit_test_ref(self)
+    }
+}
+
+impl<T> AsUnitTestRef for &mut T
+where
+    T: AsUnitTestRef + ?Sized,
+{
+    fn as_unit_test_ref(&self) -> UnitTestRef<'_> {
+        T::as_unit_test_ref(self)
+    }
+}
+
+impl AsUnitTestRef for UnitTest {
+    fn as_unit_test_ref(&self) -> UnitTestRef<'_> {
+        match self {
+            Self::CompileOnly(test) => UnitTestRef::CompileOnly(test),
+            Self::Ephemeral(test) => UnitTestRef::Ephemeral(test),
+            Self::Persistent(test) => UnitTestRef::Persistent(test),
+        }
+    }
+}
+
+impl AsUnitTestRef for UnitTestRef<'_> {
+    fn as_unit_test_ref(&self) -> UnitTestRef<'_> {
+        *self
+    }
+}
+
+impl AsUnitTestRef for CompileOnlyUnitTest {
+    fn as_unit_test_ref(&self) -> UnitTestRef<'_> {
+        UnitTestRef::CompileOnly(self)
+    }
+}
+
+impl AsUnitTestRef for EphemeralUnitTest {
+    fn as_unit_test_ref(&self) -> UnitTestRef<'_> {
+        UnitTestRef::Ephemeral(self)
+    }
+}
+
+impl AsUnitTestRef for PersistentUnitTest {
+    fn as_unit_test_ref(&self) -> UnitTestRef<'_> {
+        UnitTestRef::Persistent(self)
+    }
+}
+
+/// The reference version of [`UnitTest`].
+#[derive(Debug, Clone, Copy)]
+pub enum UnitTestRef<'t> {
+    /// A compile-only unit test.
+    CompileOnly(&'t CompileOnlyUnitTest),
+
+    /// An ephemeral unit test.
+    Ephemeral(&'t EphemeralUnitTest),
+
+    /// A persistent unit test.
+    Persistent(&'t PersistentUnitTest),
+}
+
+impl<'t> UnitTestRef<'t> {
+    /// The identifier of this test.
+    pub fn id(self) -> &'t UnitId {
+        match self {
+            Self::CompileOnly(test) => test.id(),
+            Self::Ephemeral(test) => test.id(),
+            Self::Persistent(test) => test.id(),
+        }
+    }
+
+    /// The unit test kind.
+    pub fn kind(self) -> UnitKind {
+        match self {
+            Self::CompileOnly(_) => UnitKind::CompileOnly,
+            Self::Ephemeral(_) => UnitKind::Ephemeral,
+            Self::Persistent(_) => UnitKind::Persistent,
+        }
+    }
+
+    /// This test's annotations.
+    pub fn annotations(self) -> &'t [Annotation] {
+        match self {
+            Self::CompileOnly(test) => test.annotations(),
+            Self::Ephemeral(test) => test.annotations(),
+            Self::Persistent(test) => test.annotations(),
+        }
+    }
+
+    /// Whether this test has a skip annotation.
+    pub fn is_skip(self) -> bool {
+        self.annotations().contains(&Annotation::Skip)
+    }
+
+    /// The additional inputs for this unit test.
+    pub fn inputs(self, project: &Project) -> Dict {
         let mut inputs = project.default_unit_test_inputs();
 
-        for annotation in &self.annotations {
+        for annotation in self.annotations() {
             if let Annotation::Input { key, value } = annotation {
                 inputs.insert(
                     Str::from(key.as_str()),
@@ -192,75 +611,65 @@ impl Test {
     }
 }
 
-impl Test {
-    /// Creates a new test on disk, the kind is inferred from the passed
-    /// reference and annotations are parsed from the test script.
-    ///
-    /// # Panics
-    /// Panics if the given id is equal to the unique template test id.
-    #[tracing::instrument(skip(project, source, reference))]
-    pub fn create(
-        project: &Project,
-        id: Id,
-        source: &str,
-        reference: Option<Reference>,
-    ) -> Result<Test, CreateError> {
-        assert_ne!(id, Id::template());
-
-        let test_dir = project.unit_test_dir(&id);
-        tytanic_utils::fs::create_dir(test_dir, true)?;
-
-        let mut file = File::options()
-            .write(true)
-            .create_new(true)
-            .open(project.unit_test_script(&id))?;
-
-        file.write_all(source.as_bytes())?;
-
-        let kind = reference
-            .as_ref()
-            .map(Reference::kind)
-            .unwrap_or(Kind::CompileOnly);
-
-        let annotations = Annotation::collect(source)?;
-
-        let this = Self {
-            id,
-            kind,
-            annotations,
-        };
-
-        match reference {
-            Some(Reference::Ephemeral(reference)) => {
-                this.create_reference_script(project, reference.as_str())?;
-            }
-            Some(Reference::Persistent {
-                doc: reference,
-                opt: options,
-            }) => {
-                this.create_reference_document(project, &reference, options.as_deref())?;
-            }
-            None => {}
+impl<'t> UnitTestRef<'t> {
+    /// Returns the inner compile-only test or `None` if this is another
+    /// variant.
+    pub fn as_compile_only(self) -> Option<&'t CompileOnlyUnitTest> {
+        match self {
+            Self::CompileOnly(test) => Some(test),
+            _ => None,
         }
-
-        Ok(this)
     }
 
+    /// Whether the inner test is a compile-only test.
+    pub fn is_compile_only(self) -> bool {
+        self.kind().is_compile_only()
+    }
+
+    /// Returns the inner ephemeral test or `None` if this is another variant.
+    pub fn as_ephemeral(self) -> Option<&'t EphemeralUnitTest> {
+        match self {
+            Self::Ephemeral(test) => Some(test),
+            _ => None,
+        }
+    }
+
+    /// Whether the inner test is a ephemeral test.
+    pub fn is_ephemeral(self) -> bool {
+        self.kind().is_ephemeral()
+    }
+
+    /// Returns the inner persistent test or `None` if this is another variant.
+    pub fn as_persistent(self) -> Option<&'t PersistentUnitTest> {
+        match self {
+            Self::Persistent(test) => Some(test),
+            _ => None,
+        }
+    }
+
+    /// Whether the inner test is a persistent test.
+    pub fn is_persistent(self) -> bool {
+        self.kind().is_persistent()
+    }
+}
+
+impl<'t> UnitTestRef<'t> {
     /// Creates the temporary directories of this test.
     ///
-    /// If the project has an associated VCS, each created temporary directory
-    /// is self-ignored using [`Vcs::ignore_directory`].
+    /// If the project has a VCS, then the directories are ignored using
+    /// [`Vcs::ignore_directory`].
     ///
     /// [`Vcs::ignore_directory`]: crate::project::vcs::Vcs::ignore_directory
     #[tracing::instrument(skip(project))]
     pub fn create_temporary_directories(
-        &self,
+        self,
         project: &Project,
     ) -> Result<(), vcs::IgnoreDirectoryError> {
+        let id = self.id();
         let vcs = project.vcs();
 
-        if self.kind.is_ephemeral() {
-            let ref_dir = project.unit_test_ref_dir(&self.id);
+        if self.kind().is_ephemeral() {
+            let ref_dir = project.unit_test_ref_dir(id);
             tytanic_utils::fs::remove_dir(&ref_dir, true)?;
             tytanic_utils::fs::create_dir(&ref_dir, true)?;
             if let Some(vcs) = vcs {
@@ -268,14 +677,14 @@ impl Test {
             }
         }
 
-        let out_dir = project.unit_test_out_dir(&self.id);
+        let out_dir = project.unit_test_out_dir(id);
         tytanic_utils::fs::create_dir(&out_dir, true)?;
         if let Some(vcs) = vcs {
             vcs.ignore_directory(&out_dir)?;
         }
 
-        if !self.kind.is_compile_only() {
-            let diff_dir = project.unit_test_diff_dir(&self.id);
+        if !self.kind().is_compile_only() {
+            let diff_dir = project.unit_test_diff_dir(id);
             tytanic_utils::fs::create_dir(&diff_dir, true)?;
             if let Some(vcs) = vcs {
                 vcs.ignore_directory(&diff_dir)?;
@@ -288,23 +697,23 @@ impl Test {
     /// Creates the test script of this test, this will truncate the file if it
     /// already exists.
     #[tracing::instrument(skip(project, source))]
-    pub fn create_script(&self, project: &Project, source: &str) -> io::Result<()> {
-        std::fs::write(project.unit_test_script(&self.id), source)?;
+    pub fn create_script(self, project: &Project, source: &str) -> io::Result<()> {
+        std::fs::write(project.unit_test_script(self.id()), source)?;
         Ok(())
     }
 
     /// Creates reference script of this test, this will truncate the file if it
     /// already exists.
     #[tracing::instrument(skip(project, source))]
-    pub fn create_reference_script(&self, project: &Project, source: &str) -> io::Result<()> {
-        std::fs::write(project.unit_test_ref_script(&self.id), source)?;
+    pub fn create_reference_script(self, project: &Project, source: &str) -> io::Result<()> {
+        std::fs::write(project.unit_test_ref_script(self.id()), source)?;
         Ok(())
     }
 
     /// Creates the persistent reference document of this test.
     #[tracing::instrument(skip(project, reference, optimize_options))]
     pub fn create_reference_document(
-        &self,
+        self,
         project: &Project,
         reference: &Document,
         optimize_options: Option<&oxipng::Options>,
@@ -314,7 +723,7 @@ impl Test {
         // a page count mismatch, so we clear them to be sure.
         self.delete_reference_document(project)?;
 
-        let ref_dir = project.unit_test_ref_dir(&self.id);
+        let ref_dir = project.unit_test_ref_dir(self.id());
         tytanic_utils::fs::create_dir(&ref_dir, true)?;
         reference.save(&ref_dir, optimize_options)?;
 
@@ -323,103 +732,59 @@ impl Test {
 
     /// Deletes all directories and scripts of this test.
     #[tracing::instrument(skip(project))]
-    pub fn delete(&self, project: &Project) -> io::Result<()> {
+    pub fn delete(self, project: &Project) -> io::Result<()> {
+        let id = self.id();
         self.delete_reference_document(project)?;
         self.delete_reference_script(project)?;
         self.delete_temporary_directories(project)?;
 
-        tytanic_utils::fs::remove_file(project.unit_test_script(&self.id))?;
-        tytanic_utils::fs::remove_dir(project.unit_test_dir(&self.id), true)?;
+        tytanic_utils::fs::remove_file(project.unit_test_script(id))?;
+        tytanic_utils::fs::remove_dir(project.unit_test_dir(id), true)?;
 
         Ok(())
     }
 
     /// Deletes the temporary directories of this test.
     #[tracing::instrument(skip(project))]
-    pub fn delete_temporary_directories(&self, project: &Project) -> io::Result<()> {
-        if self.kind.is_ephemeral() {
-            tytanic_utils::fs::remove_dir(project.unit_test_ref_dir(&self.id), true)?;
+    pub fn delete_temporary_directories(self, project: &Project) -> io::Result<()> {
+        let id = self.id();
+
+        if self.kind().is_ephemeral() {
+            tytanic_utils::fs::remove_dir(project.unit_test_ref_dir(id), true)?;
         }
 
-        tytanic_utils::fs::remove_dir(project.unit_test_out_dir(&self.id), true)?;
-        tytanic_utils::fs::remove_dir(project.unit_test_diff_dir(&self.id), true)?;
+        tytanic_utils::fs::remove_dir(project.unit_test_out_dir(id), true)?;
+        tytanic_utils::fs::remove_dir(project.unit_test_diff_dir(id), true)?;
         Ok(())
     }
 
     /// Deletes the test script of this test.
     #[tracing::instrument(skip(project))]
-    pub fn delete_script(&self, project: &Project) -> io::Result<()> {
-        tytanic_utils::fs::remove_file(project.unit_test_script(&self.id))?;
+    pub fn delete_script(self, project: &Project) -> io::Result<()> {
+        tytanic_utils::fs::remove_file(project.unit_test_script(self.id()))?;
         Ok(())
     }
 
     /// Deletes reference script of this test.
     #[tracing::instrument(skip(project))]
-    pub fn delete_reference_script(&self, project: &Project) -> io::Result<()> {
-        tytanic_utils::fs::remove_file(project.unit_test_ref_script(&self.id))?;
+    pub fn delete_reference_script(self, project: &Project) -> io::Result<()> {
+        tytanic_utils::fs::remove_file(project.unit_test_ref_script(self.id()))?;
         Ok(())
     }
 
     /// Deletes persistent reference document of this test.
     #[tracing::instrument(skip(project))]
-    pub fn delete_reference_document(&self, project: &Project) -> io::Result<()> {
-        tytanic_utils::fs::remove_dir(project.unit_test_ref_dir(&self.id), true)?;
+    pub fn delete_reference_document(self, project: &Project) -> io::Result<()> {
+        tytanic_utils::fs::remove_dir(project.unit_test_ref_dir(self.id()), true)?;
         Ok(())
     }
+}
 
-    /// Removes any previous references, if they exist and creates a reference
-    /// script by copying the test script.
-    #[tracing::instrument(skip(project))]
-    pub fn make_ephemeral(&mut self, project: &Project) -> io::Result<()> {
-        self.kind = Kind::Ephemeral;
-
-        // Ensure deletion is recorded before ignore file is updated.
-        self.delete_reference_script(project)?;
-        self.delete_reference_document(project)?;
-
-        // Copy references after ignore file is updated.
-        std::fs::copy(
-            project.unit_test_script(&self.id),
-            project.unit_test_ref_script(&self.id),
-        )?;
-
-        Ok(())
-    }
-
-    /// Removes any previous references, if they exist and creates persistent
-    /// references from the given pages.
-    #[tracing::instrument(skip(project))]
-    pub fn make_persistent(
-        &mut self,
-        project: &Project,
-        reference: &Document,
-        optimize_options: Option<&oxipng::Options>,
-    ) -> Result<(), SaveError> {
-        self.kind = Kind::Persistent;
-
-        // Ensure deletion/creation is recorded before ignore file is updated.
-        self.delete_reference_script(project)?;
-        self.create_reference_document(project, reference, optimize_options)?;
-
-        Ok(())
-    }
-
-    /// Removes any previous references, if they exist.
-    #[tracing::instrument(skip(project))]
-    pub fn make_compile_only(&mut self, project: &Project) -> io::Result<()> {
-        self.kind = Kind::CompileOnly;
-
-        // Ensure deletion is recorded before ignore file is updated.
-        self.delete_reference_document(project)?;
-        self.delete_reference_script(project)?;
-
-        Ok(())
-    }
-
+impl<'t> UnitTestRef<'t> {
     /// Loads the test script source of this test.
     #[tracing::instrument(skip(project))]
-    pub fn load_source(&self, project: &Project) -> io::Result<Source> {
-        let test_script = project.unit_test_script(&self.id);
+    pub fn load_source(self, project: &Project) -> io::Result<Source> {
+        let test_script = project.unit_test_script(self.id());
 
         Ok(Source::new(
             FileId::new(RootedPath::new(
@@ -434,12 +799,12 @@ impl Test {
     /// Loads the reference test script source of this test, if this test is
     /// ephemeral.
     #[tracing::instrument(skip(project))]
-    pub fn load_reference_source(&self, project: &Project) -> io::Result<Option<Source>> {
+    pub fn load_reference_source(self, project: &Project) -> io::Result<Option<Source>> {
         if !self.kind().is_ephemeral() {
             return Ok(None);
         }
 
-        let ref_script = project.unit_test_ref_script(&self.id);
+        let ref_script = project.unit_test_ref_script(self.id());
         Ok(Some(Source::new(
             FileId::new(RootedPath::new(
                 VirtualRoot::Project,
@@ -452,18 +817,97 @@ impl Test {
 
     /// Loads the test document of this test.
     #[tracing::instrument(skip(project))]
-    pub fn load_document(&self, project: &Project) -> Result<Document, doc::LoadError> {
-        Document::load(project.unit_test_out_dir(&self.id))
+    pub fn load_document(self, project: &Project) -> Result<Document, doc::LoadError> {
+        Document::load(project.unit_test_out_dir(self.id()))
     }
 
     /// Loads the persistent reference document of this test.
     #[tracing::instrument(skip(project))]
-    pub fn load_reference_document(&self, project: &Project) -> Result<Document, doc::LoadError> {
-        Document::load(project.unit_test_ref_dir(&self.id))
+    pub fn load_reference_document(self, project: &Project) -> Result<Document, doc::LoadError> {
+        Document::load(project.unit_test_ref_dir(self.id()))
     }
 }
 
-/// Returned by [`Test::create`].
+impl<'t> From<&'t UnitTest> for UnitTestRef<'t> {
+    fn from(value: &'t UnitTest) -> Self {
+        value.as_unit_test_ref()
+    }
+}
+
+impl<'t> From<&'t CompileOnlyUnitTest> for UnitTestRef<'t> {
+    fn from(value: &'t CompileOnlyUnitTest) -> Self {
+        Self::CompileOnly(value)
+    }
+}
+
+impl<'t> From<&'t EphemeralUnitTest> for UnitTestRef<'t> {
+    fn from(value: &'t EphemeralUnitTest) -> Self {
+        Self::Ephemeral(value)
+    }
+}
+
+impl<'t> From<&'t PersistentUnitTest> for UnitTestRef<'t> {
+    fn from(value: &'t PersistentUnitTest) -> Self {
+        Self::Persistent(value)
+    }
+}
+
+/// The kind of a unit test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnitKind {
+    /// A test without references.
+    CompileOnly,
+
+    /// A test with on-the-fly references.
+    Ephemeral,
+
+    /// A test with on-disk references.
+    Persistent,
+}
+
+impl UnitKind {
+    /// A string representing the unit test kind.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            UnitKind::CompileOnly => "compile-only",
+            UnitKind::Ephemeral => "ephemeral",
+            UnitKind::Persistent => "persistent",
+        }
+    }
+
+    /// Whether this is [`UnitKind::CompileOnly`].
+    pub fn is_compile_only(&self) -> bool {
+        matches!(self, Self::CompileOnly)
+    }
+
+    /// Whether this is [`UnitKind::Ephemeral`].
+    pub fn is_ephemeral(&self) -> bool {
+        matches!(self, Self::Ephemeral)
+    }
+
+    /// Whether this is [`UnitKind::Persistent`].
+    pub fn is_persistent(&self) -> bool {
+        matches!(self, Self::Persistent)
+    }
+}
+
+/// Returned by [`UnitTest::load`].
+#[derive(Debug, Error)]
+pub enum UnitTestLoadError {
+    /// The test id was not found.
+    #[error("could not find unit test {0}")]
+    NotFound(UnitId),
+
+    /// An error occurred while parsing a test annotation.
+    #[error("an error occurred while parsing a test annotation")]
+    Annotation(#[from] ParseAnnotationError),
+
+    /// An io error occured.
+    #[error("an io error occured")]
+    Io(#[from] io::Error),
+}
+
+/// Returned by [`UnitTest::create`].
 #[derive(Debug, Error)]
 pub enum CreateError {
     /// An error occurred while parsing a test annotation.
@@ -474,8 +918,8 @@ pub enum CreateError {
     #[error("an error occurred while saving test files")]
     Save(#[from] doc::SaveError),
 
-    /// An error occurred while saving test files.
-    #[error("an error occurred while saving test files")]
+    /// An error occurred while updating the VCS ignore file.
+    #[error("an error occurred while updating the VCS ignore file")]
     Vcs(#[from] vcs::IgnoreDirectoryError),
 
     /// An IO error occurred.
@@ -483,256 +927,233 @@ pub enum CreateError {
     Io(#[from] io::Error),
 }
 
-/// Returned by [`Test::load`].
-#[derive(Debug, Error)]
-pub enum LoadError {
-    /// An error occurred while parsing a test annotation.
-    #[error("an error occurred while parsing a test annotation")]
-    Annotation(#[from] ParseAnnotationError),
-
-    /// An IO error occurred.
-    #[error("an io error occurred")]
-    Io(#[from] io::Error),
+/// A compile-only unit test.
+///
+/// A unit test without references.
+#[derive(Debug, Clone)]
+pub struct CompileOnlyUnitTest {
+    id: UnitId,
+    annotations: EcoVec<Annotation>,
 }
 
+impl CompileOnlyUnitTest {
+    /// Creates a new compile-only test.
+    pub fn new<I>(id: I) -> Self
+    where
+        I: Into<UnitId>,
+    {
+        Self {
+            id: id.into(),
+            annotations: eco_vec![],
+        }
+    }
+
+    /// Creates a new compile-only test from an untyped identifier.
+    ///
+    /// # Errors
+    /// Returns an error if the identifier is invalid.
+    pub fn try_new<S>(id: S) -> Result<Self, ParseIdError>
+    where
+        S: Into<EcoString> + AsRef<str>,
+    {
+        Ok(Self {
+            id: UnitId::new(id)?,
+            annotations: eco_vec![],
+        })
+    }
+}
+
+impl CompileOnlyUnitTest {
+    /// The identifier of this unit test.
+    pub fn id(&self) -> &UnitId {
+        &self.id
+    }
+
+    /// This test's annotations.
+    pub fn annotations(&self) -> &[Annotation] {
+        &self.annotations
+    }
+}
+
+/// An ephemeral unit test.
+///
+/// A unit test with on-the-fly references.
+#[derive(Debug, Clone)]
+pub struct EphemeralUnitTest {
+    id: UnitId,
+    annotations: EcoVec<Annotation>,
+}
+
+impl EphemeralUnitTest {
+    /// Creates a new ephemeral test.
+    pub fn new<I>(id: I) -> Self
+    where
+        I: Into<UnitId>,
+    {
+        Self {
+            id: id.into(),
+            annotations: eco_vec![],
+        }
+    }
+
+    /// Creates a new ephemeral test from an untyped identifier.
+    ///
+    /// # Errors
+    /// Returns an error if the identifier is invalid.
+    pub fn try_new<S>(id: S) -> Result<Self, ParseIdError>
+    where
+        S: Into<EcoString> + AsRef<str>,
+    {
+        Ok(Self {
+            id: UnitId::new(id)?,
+            annotations: eco_vec![],
+        })
+    }
+}
+
+impl EphemeralUnitTest {
+    /// The identifier of this unit test.
+    pub fn id(&self) -> &UnitId {
+        &self.id
+    }
+
+    /// This test's annotations.
+    pub fn annotations(&self) -> &[Annotation] {
+        &self.annotations
+    }
+}
+
+/// A persistent unit test.
+///
+/// A unit test with on-disk references.
+#[derive(Debug, Clone)]
+pub struct PersistentUnitTest {
+    id: UnitId,
+    annotations: EcoVec<Annotation>,
+}
+
+impl PersistentUnitTest {
+    /// Creates a new persistent test.
+    pub fn new<I>(id: I) -> Self
+    where
+        I: Into<UnitId>,
+    {
+        Self {
+            id: id.into(),
+            annotations: eco_vec![],
+        }
+    }
+
+    /// Creates a new persistent test from an untyped identifier.
+    ///
+    /// # Errors
+    /// Returns an error if the identifier is invalid.
+    pub fn try_new<S>(id: S) -> Result<Self, ParseIdError>
+    where
+        S: Into<EcoString> + AsRef<str>,
+    {
+        Ok(Self {
+            id: UnitId::new(id)?,
+            annotations: eco_vec![],
+        })
+    }
+}
+
+impl PersistentUnitTest {
+    /// The identifier of this unit test.
+    pub fn id(&self) -> &UnitId {
+        &self.id
+    }
+
+    /// This test's annotations.
+    pub fn annotations(&self) -> &[Annotation] {
+        &self.annotations
+    }
+}
 #[cfg(test)]
 mod tests {
-    use tytanic_utils::fs::Setup;
     use tytanic_utils::fs::TempTestEnv;
 
     use super::*;
-
-    fn id(id: &str) -> Id {
-        Id::new(id).unwrap()
-    }
-
-    fn test(test_id: &str, kind: Kind) -> Test {
-        Test::new(id(test_id), kind)
-    }
-
-    fn setup_all(root: &mut Setup) -> &mut Setup {
-        root.setup_file("tests/compile-only/test.typ", "Hello World")
-            .setup_file("tests/ephemeral/test.typ", "Hello World")
-            .setup_file("tests/ephemeral/ref.typ", "Hello\nWorld")
-            .setup_file("tests/persistent/test.typ", "Hello World")
-            .setup_dir("tests/persistent/ref")
-    }
+    use crate::project::vcs::Kind as VcsKind;
+    use crate::project::vcs::Vcs;
 
     #[test]
-    fn test_create() {
-        TempTestEnv::run(
-            |root| root.setup_dir("tests"),
-            |root| {
-                let project = Project::new(root);
-                Test::create(&project, id("compile-only"), "Hello World", None).unwrap();
-
-                Test::create(
-                    &project,
-                    id("ephemeral"),
-                    "Hello World",
-                    Some(Reference::Ephemeral("Hello\nWorld".into())),
-                )
-                .unwrap();
-
-                Test::create(
-                    &project,
-                    id("persistent"),
-                    "Hello World",
-                    Some(Reference::Persistent {
-                        doc: Document::new(vec![]),
-                        opt: None,
-                    }),
-                )
-                .unwrap();
-            },
-            |root| {
-                root.expect_file_content("tests/compile-only/test.typ", "Hello World")
-                    .expect_file_content("tests/ephemeral/test.typ", "Hello World")
-                    .expect_file_content("tests/ephemeral/ref.typ", "Hello\nWorld")
-                    .expect_file_content("tests/persistent/test.typ", "Hello World")
-                    .expect_dir("tests/persistent/ref")
-            },
-        );
-    }
-
-    #[test]
-    fn test_make_ephemeral() {
-        TempTestEnv::run(
-            setup_all,
-            |root| {
-                let project = Project::new(root);
-                test("compile-only", Kind::CompileOnly)
-                    .make_ephemeral(&project)
-                    .unwrap();
-                test("ephemeral", Kind::Ephemeral)
-                    .make_ephemeral(&project)
-                    .unwrap();
-                test("persistent", Kind::Persistent)
-                    .make_ephemeral(&project)
-                    .unwrap();
-            },
-            |root| {
-                root.expect_file_content("tests/compile-only/test.typ", "Hello World")
-                    .expect_file_content("tests/compile-only/ref.typ", "Hello World")
-                    .expect_file_content("tests/ephemeral/test.typ", "Hello World")
-                    .expect_file_content("tests/ephemeral/ref.typ", "Hello World")
-                    .expect_file_content("tests/persistent/test.typ", "Hello World")
-                    .expect_file_content("tests/persistent/ref.typ", "Hello World")
-            },
-        );
-    }
-
-    #[test]
-    fn test_make_persistent() {
-        TempTestEnv::run(
-            setup_all,
-            |root| {
-                let project = Project::new(root);
-                test("compile-only", Kind::CompileOnly)
-                    .make_persistent(&project, &Document::new([]), None)
-                    .unwrap();
-
-                test("ephemeral", Kind::Ephemeral)
-                    .make_persistent(&project, &Document::new([]), None)
-                    .unwrap();
-
-                test("persistent", Kind::Persistent)
-                    .make_persistent(&project, &Document::new([]), None)
-                    .unwrap();
-            },
-            |root| {
-                root.expect_file_content("tests/compile-only/test.typ", "Hello World")
-                    .expect_dir("tests/compile-only/ref")
-                    .expect_file_content("tests/ephemeral/test.typ", "Hello World")
-                    .expect_dir("tests/ephemeral/ref")
-                    .expect_file_content("tests/persistent/test.typ", "Hello World")
-                    .expect_dir("tests/persistent/ref")
-            },
-        );
-    }
-
-    #[test]
-    fn test_make_compile_only() {
-        TempTestEnv::run(
-            setup_all,
-            |root| {
-                let project = Project::new(root);
-                test("compile-only", Kind::CompileOnly)
-                    .make_compile_only(&project)
-                    .unwrap();
-
-                test("ephemeral", Kind::Ephemeral)
-                    .make_compile_only(&project)
-                    .unwrap();
-
-                test("persistent", Kind::Persistent)
-                    .make_compile_only(&project)
-                    .unwrap();
-            },
-            |root| {
-                root.expect_file_content("tests/compile-only/test.typ", "Hello World")
-                    .expect_file_content("tests/ephemeral/test.typ", "Hello World")
-                    .expect_file_content("tests/persistent/test.typ", "Hello World")
-            },
-        );
-    }
-
-    #[test]
-    fn test_create_temporary_directories_ignored() {
-        use crate::project::Vcs;
-        use crate::project::VcsKind;
-
+    fn test_unit_create_temporary_directories() {
         TempTestEnv::run(
             |root| {
                 root.setup_file("tests/compile-only/test.typ", "Hello World")
                     .setup_file("tests/ephemeral/test.typ", "Hello World")
+                    .setup_file("tests/ephemeral/ref.typ", "Hello\nWorld")
                     .setup_file("tests/persistent/test.typ", "Hello World")
+                    .setup_dir("tests/persistent/ref")
             },
             |root| {
-                let project =
-                    Project::new(root).with_vcs(Some(Vcs::new(root.to_path_buf(), VcsKind::Git)));
+                let project = Project::new(root);
 
-                test("compile-only", Kind::CompileOnly)
-                    .create_temporary_directories(&project)
-                    .unwrap();
-                test("ephemeral", Kind::Ephemeral)
-                    .create_temporary_directories(&project)
-                    .unwrap();
-                test("persistent", Kind::Persistent)
-                    .create_temporary_directories(&project)
-                    .unwrap();
+                for (id, kind) in [
+                    ("compile-only", UnitKind::CompileOnly),
+                    ("ephemeral", UnitKind::Ephemeral),
+                    ("persistent", UnitKind::Persistent),
+                ] {
+                    UnitTest::try_new(id, kind)
+                        .unwrap()
+                        .create_temporary_directories(&project)
+                        .unwrap();
+                }
             },
             |root| {
-                root
-                    // compile-only: only out is created and ignored
-                    .expect_file_content("tests/compile-only/test.typ", "Hello World")
-                    .expect_file("tests/compile-only/out/.gitignore")
-                    // ephemeral: out, diff, and ref are created and ignored
+                root.expect_file_content("tests/compile-only/test.typ", "Hello World")
+                    .expect_dir("tests/compile-only/out")
                     .expect_file_content("tests/ephemeral/test.typ", "Hello World")
+                    .expect_file_content("tests/ephemeral/ref.typ", "Hello\nWorld")
+                    .expect_dir("tests/ephemeral/ref")
+                    .expect_dir("tests/ephemeral/out")
+                    .expect_dir("tests/ephemeral/diff")
+                    .expect_file_content("tests/persistent/test.typ", "Hello World")
+                    .expect_dir("tests/persistent/ref")
+                    .expect_dir("tests/persistent/out")
+                    .expect_dir("tests/persistent/diff")
+            },
+        );
+    }
+
+    #[test]
+    fn test_unit_create_temporary_directories_vcs() {
+        TempTestEnv::run(
+            |root| {
+                root.setup_file("tests/compile-only/test.typ", "Hello World")
+                    .setup_file("tests/ephemeral/test.typ", "Hello World")
+                    .setup_file("tests/ephemeral/ref.typ", "Hello\nWorld")
+                    .setup_file("tests/persistent/test.typ", "Hello World")
+                    .setup_dir("tests/persistent/ref")
+            },
+            |root| {
+                let project = Project::new(root).with_vcs(Some(Vcs::new(root, VcsKind::Git)));
+
+                for (id, kind) in [
+                    ("compile-only", UnitKind::CompileOnly),
+                    ("ephemeral", UnitKind::Ephemeral),
+                    ("persistent", UnitKind::Persistent),
+                ] {
+                    UnitTest::try_new(id, kind)
+                        .unwrap()
+                        .create_temporary_directories(&project)
+                        .unwrap();
+                }
+            },
+            |root| {
+                root.expect_file_content("tests/compile-only/test.typ", "Hello World")
+                    .expect_file("tests/compile-only/out/.gitignore")
+                    .expect_file_content("tests/ephemeral/test.typ", "Hello World")
+                    .expect_file_content("tests/ephemeral/ref.typ", "Hello\nWorld")
+                    .expect_file("tests/ephemeral/ref/.gitignore")
                     .expect_file("tests/ephemeral/out/.gitignore")
                     .expect_file("tests/ephemeral/diff/.gitignore")
-                    .expect_file("tests/ephemeral/ref/.gitignore")
-                    // persistent: out, diff are created and ignored, ref isn't ignored
                     .expect_file_content("tests/persistent/test.typ", "Hello World")
+                    .expect_dir("tests/persistent/ref")
                     .expect_file("tests/persistent/out/.gitignore")
                     .expect_file("tests/persistent/diff/.gitignore")
-            },
-        );
-    }
-
-    #[test]
-    fn test_create_temporary_directories_no_vcs() {
-        TempTestEnv::run(
-            |root| root.setup_file("tests/fancy/test.typ", "Hello World"),
-            |root| {
-                let project = Project::new(root);
-
-                test("fancy", Kind::Ephemeral)
-                    .create_temporary_directories(&project)
-                    .unwrap();
-            },
-            |root| {
-                root.expect_file_content("tests/fancy/test.typ", "Hello World")
-                    .expect_dir("tests/fancy/out")
-                    .expect_dir("tests/fancy/diff")
-                    .expect_dir("tests/fancy/ref")
-            },
-        );
-    }
-
-    #[test]
-    fn test_load_sources() {
-        TempTestEnv::run_no_check(
-            |root| {
-                root.setup_file("tests/fancy/test.typ", "Hello World")
-                    .setup_file("tests/fancy/ref.typ", "Hello\nWorld")
-            },
-            |root| {
-                let project = Project::new(root);
-
-                let mut test = test("fancy", Kind::Ephemeral);
-                test.kind = Kind::Ephemeral;
-
-                test.load_source(&project).unwrap();
-                test.load_reference_source(&project).unwrap().unwrap();
-            },
-        );
-    }
-
-    #[test]
-    fn test_sources_virtual() {
-        TempTestEnv::run_no_check(
-            |root| root.setup_file_empty("tests/fancy/test.typ"),
-            |root| {
-                let project = Project::new(root);
-
-                let test = test("fancy", Kind::CompileOnly);
-
-                let source = test.load_source(&project).unwrap();
-                assert_eq!(
-                    source.id().vpath().realize(root.as_std_path()).unwrap(),
-                    root.join("tests/fancy/test.typ")
-                );
             },
         );
     }

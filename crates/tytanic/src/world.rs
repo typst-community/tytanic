@@ -39,7 +39,7 @@ use typst_syntax::package::PackageSpec;
 use typst_syntax::package::PackageVersion;
 use tytanic_core::Project;
 use tytanic_core::TemplateTest;
-use tytanic_core::UnitTest;
+use tytanic_core::UnitTestRef;
 use tytanic_core::config::ProjectDefaults;
 use tytanic_core::world_builder::ComposedWorld;
 use tytanic_core::world_builder::ProvideFile;
@@ -285,10 +285,10 @@ impl Providers {
     ///
     /// The `alternative_library` argument can be assembled by test code to e.g. provide additional
     /// system inputs.
-    pub fn unit_world<'w>(
-        &'w self,
+    pub fn unit_world(
+        &self,
         project: &Project,
-        test: &'w UnitTest,
+        test: UnitTestRef<'_>,
         is_ref: bool,
     ) -> ComposedWorld {
         let id = if is_ref {
@@ -376,8 +376,10 @@ impl DiagnosticWorld for NewTestWorld {
 mod tests {
     use clap::Parser;
     use typst::foundations::Value;
-    use tytanic_core::Id;
+    use tytanic_core::UnitId;
+    use tytanic_core::UnitTest;
     use tytanic_core::project::ShallowProject;
+    use tytanic_core::test::AsUnitTestRef;
     use tytanic_utils::fs::TempTestEnv;
 
     use super::*;
@@ -479,9 +481,7 @@ mod tests {
     }
 
     fn unit_test(project: &Project, id: &str) -> UnitTest {
-        UnitTest::load(project, Id::new(id).unwrap())
-            .unwrap()
-            .expect("test must exist")
+        UnitTest::load(project, UnitId::new(id).unwrap()).expect("test must exist")
     }
 
     #[test]
@@ -523,7 +523,7 @@ mod tests {
             let expected = make_inputs(&[("default", "project"), ("overridden", "project")]);
 
             for is_ref in [false, true] {
-                let world = providers.unit_world(project, &test, is_ref);
+                let world = providers.unit_world(project, test.as_unit_test_ref(), is_ref);
                 assert_augmented(world.library());
                 assert_eq!(
                     get_sys_inputs(world.library()),
@@ -545,7 +545,7 @@ mod tests {
             ]);
 
             for is_ref in [false, true] {
-                let world = providers.unit_world(project, &test, is_ref);
+                let world = providers.unit_world(project, test.as_unit_test_ref(), is_ref);
                 assert_augmented(world.library());
                 assert_eq!(
                     get_sys_inputs(world.library()),
