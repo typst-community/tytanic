@@ -271,7 +271,9 @@ impl<F> UnitTestRunner<'_, '_, '_, F> {
                 }
             }
             Action::Update { force } => match self.test.kind() {
-                Kind::Ephemeral => eyre::bail!("attempted to update ephemeral test"),
+                Kind::Ephemeral => {
+                    eyre::bail!("attempted to update ephemeral test");
+                }
                 Kind::Persistent => {
                     let output = self.compile_out_doc()?;
                     let output = self.render_out_doc(output)?;
@@ -303,7 +305,9 @@ impl<F> UnitTestRunner<'_, '_, '_, F> {
                         self.export_diff_doc(&diff)?;
                     }
                 }
-                Kind::CompileOnly => eyre::bail!("attempted to update compile-only test"),
+                Kind::CompileOnly => {
+                    eyre::bail!("attempted to update compile-only test");
+                }
             },
         }
 
@@ -598,7 +602,9 @@ impl<F> TemplateTestRunner<'_, '_, '_, F> {
                 //     self.export_out_doc(&output)?;
                 // }
             }
-            Action::Update { .. } => eyre::bail!("attempted to update template test"),
+            Action::Update { .. } => {
+                eyre::bail!("attempted to update template test");
+            }
         }
 
         Ok(())
