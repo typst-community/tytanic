@@ -13,7 +13,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     rust-manifest = {
-      url = "https://static.rust-lang.org/dist/channel-rust-1.95.toml";
+      url = "https://static.rust-lang.org/dist/channel-rust-1.100.toml";
       flake = false;
     };
   };
