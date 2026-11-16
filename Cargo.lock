@@ -3700,7 +3700,6 @@ dependencies = [
  "termcolor",
  "toml",
  "tracing",
- "typst",
  "typst-syntax",
 ]
 

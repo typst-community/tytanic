@@ -25,7 +25,7 @@ default = [
 terminal-ui = ["dep:termcolor"]
 
 # Enables the Typst manifest builders.
-typst-manifest-builder = ["dep:typst", "dep:typst-syntax"]
+typst-manifest-builder = ["dep:typst-syntax"]
 
 [dependencies]
 camino.workspace = true
@@ -38,7 +38,6 @@ tracing.workspace = true
 termcolor = { workspace = true, optional = true }
 
 # Used for `typst-manifest-builder`.
-typst = { workspace = true, optional = true }
 typst-syntax = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -67,9 +67,6 @@ typst-render.workspace = true
 typst-syntax.workspace = true
 typst.workspace = true
 
-[build-dependencies]
-toml.workspace = true
-
 [dev-dependencies]
 assert_cmd.workspace = true
 insta = { workspace = true, features = ["yaml", "filters"] }
