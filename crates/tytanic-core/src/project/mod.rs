@@ -261,11 +261,7 @@ impl Project {
     /// Checks the given directory for a project root, returning `true` if it
     /// was found.
     pub fn exists_at(dir: &Utf8Path) -> io::Result<bool> {
-        if dir.join(MANIFEST_FILE).try_exists()? {
-            return Ok(true);
-        }
-
-        Ok(false)
+        dir.join(MANIFEST_FILE).try_exists()
     }
 }
 
