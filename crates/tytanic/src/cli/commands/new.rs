@@ -115,7 +115,9 @@ pub fn run(ctx: &mut Context, args: &Args) -> eyre::Result<()> {
                 VirtualRoot::Project,
                 match VirtualPath::virtualize(project.root().as_std_path(), path.as_std_path()) {
                     Ok(path) => path,
-                    Err(err) => eyre::bail!("failed to virtualize test path: {err:?}"),
+                    Err(err) => {
+                        eyre::bail!("failed to virtualize test path: {err:?}");
+                    }
                 },
             ));
             let world = providers.system_world(Source::new(id, source.into()));
