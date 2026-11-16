@@ -6,6 +6,7 @@
 - Added the `--no-user-config` flag to isolate the integration test suite
 - The Typst testing extensions such as `catch` and `assert-panic` are now available as a library for other projects
 - Tests are now run in parallel and reported in the order they finish in, use `--jobs 1` to run them one after another
+- Update MSRV to `1.100`
 
 ## Fixes
 
