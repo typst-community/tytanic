@@ -10,6 +10,9 @@ use ecow::EcoString;
 use ecow::EcoVec;
 use ecow::eco_vec;
 use thiserror::Error;
+use typst::foundations::Dict;
+use typst::foundations::Str;
+use typst::foundations::Value;
 use typst::syntax::FileId;
 use typst::syntax::RootedPath;
 use typst::syntax::Source;
@@ -170,6 +173,22 @@ impl Test {
     /// Whether this test has a `skip` annotation.
     pub fn is_skip(&self) -> bool {
         self.annotations.contains(&Annotation::Skip)
+    }
+
+    /// The additional inputs for this unit test.
+    pub fn inputs(&self, project: &Project) -> Dict {
+        let mut inputs = project.default_unit_test_inputs();
+
+        for annotation in &self.annotations {
+            if let Annotation::Input { key, value } = annotation {
+                inputs.insert(
+                    Str::from(key.as_str()),
+                    Value::Str(Str::from(value.as_str())),
+                );
+            }
+        }
+
+        inputs
     }
 }
 
