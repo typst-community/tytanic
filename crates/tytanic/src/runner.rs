@@ -30,7 +30,6 @@ use crate::DEFAULT_OPTIMIZE_OPTIONS;
 use crate::cli::TestFailure;
 use crate::report::Reporter;
 use crate::world::Providers;
-use crate::world::augmented_library_provider_with_inputs;
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -430,15 +429,11 @@ impl<F> UnitTestRunner<'_, '_, '_, F> {
     }
 
     fn compile_inner(&mut self, is_reference: bool) -> eyre::Result<PagedDocument> {
-        let inputs = self.test.inputs(self.project_runner.project);
-        let library = augmented_library_provider_with_inputs(inputs);
-
         let Warned { output, warnings } = compile::compile(
             &self.project_runner.providers.unit_world(
                 self.project_runner.project,
                 self.test,
                 is_reference,
-                Some(&*library),
             ),
             self.project_runner.config.warnings,
         );
