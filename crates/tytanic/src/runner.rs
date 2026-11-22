@@ -6,9 +6,6 @@ use std::sync::mpsc;
 use color_eyre::eyre;
 use color_eyre::eyre::WrapErr;
 use typst::diag::Warned;
-use typst::foundations::Dict;
-use typst::foundations::Str;
-use typst::foundations::Value;
 use typst::utils::Scalar;
 use typst_layout::PagedDocument;
 use typst_render::RenderOptions;
@@ -433,35 +430,7 @@ impl<F> UnitTestRunner<'_, '_, '_, F> {
     }
 
     fn compile_inner(&mut self, is_reference: bool) -> eyre::Result<PagedDocument> {
-        // Assemble additional inputs based on the project configuration.
-        let default_inputs = self
-            .project_runner
-            .project
-            .project_config()
-            .defaults
-            .inputs
-            .iter()
-            .map(|(key, value)| {
-                (
-                    Str::from(key.to_owned()),
-                    Value::Str(Str::from(value.to_owned())),
-                )
-            });
-
-        // Assemble additional inputs based on test annotations.
-        let annotation_inputs = self
-            .test
-            .annotations()
-            .iter()
-            .filter_map(|kind| match kind {
-                Annotation::Input { key, value } => Some((
-                    Str::from(key.as_str()),
-                    Value::Str(Str::from(value.as_str())),
-                )),
-                _ => None,
-            });
-
-        let inputs = default_inputs.chain(annotation_inputs).collect::<Dict>();
+        let inputs = self.test.inputs(self.project_runner.project);
         let library = augmented_library_provider_with_inputs(inputs);
 
         let Warned { output, warnings } = compile::compile(

@@ -11,6 +11,9 @@ use camino::Utf8PathBuf;
 use ecow::EcoString;
 use serde::Deserialize;
 use thiserror::Error;
+use typst::foundations::Dict;
+use typst::foundations::Str;
+use typst::foundations::Value;
 use typst::syntax::FileId;
 use typst::syntax::RootedPath;
 use typst::syntax::VirtualPath;
@@ -289,6 +292,21 @@ impl Project {
     /// The fully parsed project config layer.
     pub fn project_config(&self) -> &ProjectConfig {
         &self.project_config
+    }
+
+    /// The default inputs to pass to unit tests.
+    pub fn default_unit_test_inputs(&self) -> Dict {
+        self.project_config
+            .defaults
+            .inputs
+            .iter()
+            .map(|(key, value)| {
+                (
+                    Str::from(key.to_owned()),
+                    Value::Str(Str::from(value.to_owned())),
+                )
+            })
+            .collect()
     }
 
     /// The fully parsed system config layer.
