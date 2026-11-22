@@ -1,8 +1,8 @@
-mod fixture;
+use crate::Environment;
 
 #[test]
 fn test_root_no_manifest() {
-    let env = fixture::Environment::new();
+    let env = Environment::new();
     let res = env.run_tytanic(["status"]);
 
     insta::assert_snapshot!(res.output(), @r"

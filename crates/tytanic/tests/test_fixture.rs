@@ -1,10 +1,10 @@
-mod fixture;
+use crate::{DEFAULT_PACKAGE_TESTS, Environment};
 
 /// Checks if the tests listed in the fixture are up to date with the default
 /// package fixture.
 #[test]
 fn test_default_package_tests_up_to_date() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["list"]);
 
     assert!(res.output().status().success(), "{}", res.output());
@@ -15,5 +15,5 @@ fn test_default_package_tests_up_to_date() {
         .lines()
         .filter_map(|line| line.split_whitespace().next())
         .collect();
-    assert_eq!(ids, fixture::DEFAULT_PACKAGE_TESTS, "{}", res.output());
+    assert_eq!(ids, DEFAULT_PACKAGE_TESTS, "{}", res.output());
 }

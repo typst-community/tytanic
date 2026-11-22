@@ -1,8 +1,8 @@
-mod fixture;
+use crate::Environment;
 
 #[test]
 fn test_delete() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["delete", "failing/compile"]);
 
     insta::assert_snapshot!(res.output(), @r"
@@ -18,7 +18,7 @@ fn test_delete() {
 
 #[test]
 fn test_delete_not_found() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["delete", "foo"]);
 
     insta::assert_snapshot!(res.output(), @r"
@@ -34,7 +34,7 @@ fn test_delete_not_found() {
 
 #[test]
 fn test_new_delete_alias() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["remove", "failing/compile"]);
 
     insta::assert_snapshot!(res.output(), @r"

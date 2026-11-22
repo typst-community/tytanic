@@ -1,8 +1,8 @@
-mod fixture;
+use crate::Environment;
 
 #[test]
 fn test_status() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["status"]);
 
     insta::assert_snapshot!(res.output(), @r"

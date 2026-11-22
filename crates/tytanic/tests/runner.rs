@@ -1,4 +1,20 @@
-#![allow(dead_code)]
+//! The single integration test binary.
+//!
+//! All integration test modules are compiled into this one binary rather than
+//! one binary per file (see `autotests = false` in the manifest). Every module
+//! in the `tests` directory must be declared here, which is enforced by
+//! `tests::test_no_module_missing`.
+
+mod test_cmd_delete;
+mod test_cmd_list;
+mod test_cmd_new;
+mod test_cmd_run;
+mod test_cmd_status;
+mod test_cmd_update;
+mod test_fixture;
+mod test_input_merge;
+mod test_options;
+mod test_validation_failure;
 
 use std::ffi::OsStr;
 use std::fmt::Display;
@@ -116,6 +132,12 @@ impl Environment {
         T: AsRef<OsStr>,
     {
         self.run_tytanic_with(|cmd| cmd.current_dir(self.root().join(path)).args(args))
+    }
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -246,4 +268,58 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::Path;
+
+    /// The module names declared at the top level of this file starting with `test_`.
+    fn declared_test_modules() -> BTreeSet<String> {
+        include_str!("runner.rs")
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("mod ")?
+                    .strip_suffix(';')
+                    .filter(|name| name.starts_with("test_"))
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Modules next to this file that start with `test_`.
+    fn found_test_modules() -> BTreeSet<String> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+
+        fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter_map(|path| {
+                if path.extension().is_none_or(|ext| ext != "rs") {
+                    return None;
+                }
+
+                let name = path.file_stem()?.to_str()?;
+                name.starts_with("test_").then(|| name.to_owned())
+            })
+            .collect()
+    }
+
+    // NOTE: The reverse direction, a declared module without a file, is already
+    // a compile error, so only undeclared files need to be checked here.
+    #[test]
+    fn test_no_module_missing() {
+        let declared = declared_test_modules();
+        let missing: Vec<_> = found_test_modules()
+            .difference(&declared)
+            .cloned()
+            .collect();
+
+        assert!(
+            missing.is_empty(),
+            "integration test modules not declared in `tests/runner.rs`: {missing:?}",
+        );
+    }
 }

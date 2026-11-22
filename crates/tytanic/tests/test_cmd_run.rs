@@ -1,4 +1,4 @@
-mod fixture;
+use crate::{DEFAULT_PACKAGE_TESTS, Environment};
 
 /// Returns the annotations and ids of the reported tests in the order they
 /// were reported in.
@@ -15,7 +15,7 @@ fn reported(stderr: &str) -> Vec<(&str, &str)> {
 
 #[test]
 fn test_run_single_job_reports_in_suite_order() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["--jobs", "1", "run", "--no-fail-fast"]);
 
     // Run metadata isn't reproducible, so only assert stable output fragments.
@@ -25,12 +25,12 @@ fn test_run_single_job_reports_in_suite_order() {
         .into_iter()
         .map(|(_, id)| id)
         .collect();
-    assert_eq!(ids, fixture::DEFAULT_PACKAGE_TESTS, "{}", res.output());
+    assert_eq!(ids, DEFAULT_PACKAGE_TESTS, "{}", res.output());
 }
 
 #[test]
 fn test_run_multiple_jobs_reports_all_tests() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["--jobs", "4", "run", "--no-fail-fast"]);
 
     assert_eq!(res.output().status().code(), Some(1), "{}", res.output());
@@ -48,12 +48,12 @@ fn test_run_multiple_jobs_reports_all_tests() {
         .map(|(_, id)| id)
         .collect();
     ids.sort();
-    assert_eq!(ids, fixture::DEFAULT_PACKAGE_TESTS, "{}", res.output());
+    assert_eq!(ids, DEFAULT_PACKAGE_TESTS, "{}", res.output());
 }
 
 #[test]
 fn test_run_single_job_fail_fast() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["--jobs", "1", "run", "--fail-fast"]);
 
     assert_eq!(res.output().status().code(), Some(1), "{}", res.output());
@@ -74,7 +74,7 @@ fn test_run_single_job_fail_fast() {
 
 #[test]
 fn test_run_multiple_jobs_fail_fast() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["--jobs", "4", "run", "--fail-fast"]);
 
     assert_eq!(res.output().status().code(), Some(1), "{}", res.output());
@@ -93,8 +93,7 @@ fn test_run_multiple_jobs_fail_fast() {
     ids.dedup();
     assert_eq!(ids.len(), reported.len(), "{}", res.output());
     assert!(
-        ids.iter()
-            .all(|id| fixture::DEFAULT_PACKAGE_TESTS.contains(id)),
+        ids.iter().all(|id| DEFAULT_PACKAGE_TESTS.contains(id)),
         "{}",
         res.output()
     );

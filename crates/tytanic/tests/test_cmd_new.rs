@@ -1,8 +1,8 @@
-mod fixture;
+use crate::Environment;
 
 #[test]
 fn test_new() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["new", "foo"]);
 
     insta::assert_snapshot!(res.output(), @r"
@@ -18,7 +18,7 @@ fn test_new() {
 
 #[test]
 fn test_new_conflict() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["new", "passing/compile"]);
 
     insta::assert_snapshot!(res.output(), @r"
@@ -34,7 +34,7 @@ fn test_new_conflict() {
 
 #[test]
 fn test_new_add_alias() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["add", "foo"]);
 
     insta::assert_snapshot!(res.output(), @r"

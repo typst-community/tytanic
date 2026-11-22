@@ -1,8 +1,8 @@
-mod fixture;
+use crate::Environment;
 
 #[test]
 fn test_manifest_invalid() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     std::fs::remove_dir_all(env.root().join("template")).unwrap();
     let res = env.run_tytanic(["status"]);
 

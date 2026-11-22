@@ -1,8 +1,8 @@
-mod fixture;
+use crate::Environment;
 
 #[test]
 fn test_update_ephemeral_to_persistent_238() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["update", "--no-optimize-refs", "failing/persistent-empty"]);
 
     // Run metadata isn't reproducible, so only assert stable output fragments.
@@ -16,7 +16,7 @@ fn test_update_ephemeral_to_persistent_238() {
 
 #[test]
 fn test_update_reports_reference_optimization_220() {
-    let env = fixture::Environment::default_package();
+    let env = Environment::default_package();
     let res = env.run_tytanic(["update", "failing/persistent-empty"]);
 
     assert!(res.output().status().success(), "{}", res.output());
