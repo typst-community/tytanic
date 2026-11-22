@@ -87,12 +87,13 @@ impl OptionDelegate for KindOption {
 }
 
 /// How to handle warnings.
-#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum WarningsOption {
     /// Ignore warnings.
     Ignore,
 
     /// Emit warnings.
+    #[default]
     Emit,
 
     /// Promote warnings to errors.
@@ -138,7 +139,7 @@ macro_rules! impl_switch {
         }
     ) => {
         $(#[$switch_meta])*
-        #[derive(Args,  Clone, Copy)]
+        #[derive(Args,  Clone, Copy, Default)]
         pub struct $switch {
             $(#[$field_meta])*
             #[arg(long, global = true)]
@@ -353,7 +354,7 @@ pub enum Vcs {
 /// Options for configuring how to load fonts.
 ///
 /// These options are global.
-#[derive(Args, Debug, Clone)]
+#[derive(Args, Debug, Clone, Default)]
 pub struct FontOptions {
     #[command(flatten)]
     pub use_embedded_fonts: UseEmbeddedFontsSwitch,
@@ -375,7 +376,7 @@ pub struct FontOptions {
 /// Options for configuring how to store and load packages.
 ///
 /// These options are global.
-#[derive(Args, Debug, Clone)]
+#[derive(Args, Debug, Clone, Default)]
 pub struct PackageOptions {
     /// Custom path to local packages, defaults to system-dependent location.
     #[clap(long, env = "TYPST_PACKAGE_PATH", value_name = "DIR", global = true)]
@@ -396,7 +397,7 @@ pub struct PackageOptions {
 }
 
 /// Options for filtering/selecting tests.
-#[derive(Args, Debug, Clone)]
+#[derive(Args, Debug, Clone, Default)]
 pub struct FilterOptions {
     #[allow(rustdoc::bare_urls)]
     /// A test set expression for filtering tests.
@@ -456,8 +457,18 @@ pub struct CompileOptions {
     pub diagnostic_format: DiagnosticFormat,
 }
 
+impl Default for CompileOptions {
+    fn default() -> Self {
+        Self {
+            timestamp: parse_source_date_epoch("0").expect("0 is unix epoch"),
+            warnings: Default::default(),
+            diagnostic_format: Default::default(),
+        }
+    }
+}
+
 /// Options for document rendering and export.
-#[derive(Args, Debug, Clone)]
+#[derive(Args, Debug, Clone, Default)]
 pub struct ExportOptions {
     /// The document direction.
     ///
@@ -509,7 +520,7 @@ impl OptionDelegate for DirectionOption {
 }
 
 /// Options for configuring how to compare output to references.
-#[derive(Args, Debug, Clone)]
+#[derive(Args, Debug, Clone, Default)]
 pub struct CompareOptions {
     #[command(flatten)]
     pub compare: CompareSwitch,
@@ -544,7 +555,7 @@ pub struct RunnerOptions {
 /// Options for configuring the CLI output.
 ///
 /// These options are global.
-#[derive(Args, Debug, Clone)]
+#[derive(Args, Debug, Clone, Default)]
 pub struct OutputArgs {
     /// When to use colorful output.
     ///
