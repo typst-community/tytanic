@@ -30,8 +30,9 @@ book *args='--open':
 
 # run tests and checks similar to CI
 ci:
-	{{ CI-SET-ENV }} && cargo fmt --all --check
-	{{ CI-SET-ENV }} && cargo clippy --workspace
+	{{ CI-SET-ENV }} && cargo fmt --check --all
+	{{ CI-SET-ENV }} && cargo clippy --workspace --all-targets --all-features
+	{{ CI-SET-ENV }} && cargo test --workspace --no-run
 	{{ CI-SET-ENV }} && cargo test --workspace --no-fail-fast
 	{{ CI-SET-ENV }} && cargo doc --workspace --no-deps
 	@echo ""
