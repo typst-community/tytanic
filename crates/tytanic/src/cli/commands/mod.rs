@@ -11,7 +11,7 @@ use time::UtcDateTime;
 use tytanic_core::config::Direction;
 use tytanic_core::doc::compile::Warnings;
 use tytanic_core::test::Id;
-use tytanic_core::test::unit::Kind;
+use tytanic_core::test::UnitKind;
 
 use super::Context;
 
@@ -75,13 +75,13 @@ pub enum KindOption {
 }
 
 impl OptionDelegate for KindOption {
-    type Native = Kind;
+    type Native = UnitKind;
 
     fn into_native(self) -> Self::Native {
         match self {
-            Self::Persistent => Kind::Persistent,
-            Self::Ephemeral => Kind::Ephemeral,
-            Self::CompileOnly => Kind::CompileOnly,
+            Self::Persistent => UnitKind::Persistent,
+            Self::Ephemeral => UnitKind::Ephemeral,
+            Self::CompileOnly => UnitKind::CompileOnly,
         }
     }
 }

@@ -10,7 +10,8 @@ use typst::utils::Scalar;
 use typst_layout::PagedDocument;
 use typst_render::RenderOptions;
 use tytanic_core::TemplateTest;
-use tytanic_core::UnitTest;
+use tytanic_core::TestRef;
+use tytanic_core::UnitTestRef;
 use tytanic_core::config::Direction;
 use tytanic_core::doc::Document;
 use tytanic_core::doc::compare::Strategy;
@@ -22,15 +23,13 @@ use tytanic_core::project::Project;
 use tytanic_core::suite::FilteredSuite;
 use tytanic_core::suite::SuiteResult;
 use tytanic_core::test::Annotation;
-use tytanic_core::test::Test;
 use tytanic_core::test::TestResult;
-use tytanic_core::test::unit::Kind;
+use tytanic_core::test::UnitKind;
 
 use crate::DEFAULT_OPTIMIZE_OPTIONS;
 use crate::cli::TestFailure;
 use crate::report::Reporter;
 use crate::world::Providers;
-use crate::world::augmented_library_provider_with_inputs;
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -79,6 +78,7 @@ pub struct Runner<'c, 'p, F> {
     pub suite: &'p FilteredSuite<F>,
     pub providers: &'p Providers,
 
+    pub result: SuiteResult<'p>,
     pub config: RunnerConfig<'c>,
 }
 
@@ -97,7 +97,7 @@ impl<'c, 'p, F> Runner<'c, 'p, F> {
         }
     }
 
-    pub fn unit_test<'s>(&'s self, test: &'p UnitTest) -> UnitTestRunner<'c, 's, 'p, F> {
+    pub fn unit_test<'s>(&'s self, test: UnitTestRef<'p>) -> UnitTestRunner<'c, 's, 'p, F> {
         UnitTestRunner {
             project_runner: self,
             test,
@@ -118,8 +118,9 @@ impl<'c, 'p, F> Runner<'c, 'p, F> {
 
     fn run_test(&self, test: &'p Test) -> eyre::Result<TestResult> {
         match test {
-            Test::Unit(test) => self.unit_test(test).run(),
-            Test::Template(test) => self.template_test(test).run(),
+            TestRef::Unit(test) => self.unit_test(test).run()?,
+            TestRef::Template(test) => self.template_test(test).run()?,
+            TestRef::Doc(_) => eyre::bail!("doc tests are not yet supported"),
         }
     }
 }
@@ -191,7 +192,7 @@ impl<F: Sync> Runner<'_, '_, F> {
     }
 
     #[tracing::instrument(skip_all)]
-    pub fn run(self, reporter: &Reporter) -> eyre::Result<SuiteResult> {
+    pub fn run(self, reporter: &Reporter) -> eyre::Result<SuiteResult<'p>> {
         let mut result = SuiteResult::new(self.suite);
 
         result.start();
@@ -208,7 +209,7 @@ impl<F: Sync> Runner<'_, '_, F> {
 
 pub struct UnitTestRunner<'c, 's, 'p, F> {
     project_runner: &'s Runner<'c, 'p, F>,
-    test: &'p UnitTest,
+    test: UnitTestRef<'p>,
     result: TestResult,
 }
 
@@ -230,7 +231,7 @@ impl<F> UnitTestRunner<'_, '_, '_, F> {
                 }
 
                 match self.test.kind() {
-                    Kind::Ephemeral => {
+                    UnitKind::Ephemeral => {
                         let reference = self.compile_ref_doc()?;
                         let reference = self.render_ref_doc(reference)?;
 
@@ -247,7 +248,7 @@ impl<F> UnitTestRunner<'_, '_, '_, F> {
                             eyre::bail!(err);
                         }
                     }
-                    Kind::Persistent => {
+                    UnitKind::Persistent => {
                         let reference = self.load_ref_doc()?;
 
                         // TODO(tinger): Don't unconditionally export this
@@ -264,14 +265,14 @@ impl<F> UnitTestRunner<'_, '_, '_, F> {
                             eyre::bail!(err);
                         }
                     }
-                    Kind::CompileOnly => {}
+                    UnitKind::CompileOnly => {}
                 }
             }
             Action::Update { force } => match self.test.kind() {
-                Kind::Ephemeral => {
+                UnitKind::Ephemeral => {
                     eyre::bail!("attempted to update ephemeral test");
                 }
-                Kind::Persistent => {
+                UnitKind::Persistent => {
                     let output = self.compile_out_doc()?;
                     let output = self.render_out_doc(output)?;
 
@@ -302,7 +303,7 @@ impl<F> UnitTestRunner<'_, '_, '_, F> {
                         self.export_diff_doc(&diff)?;
                     }
                 }
-                Kind::CompileOnly => {
+                UnitKind::CompileOnly => {
                     eyre::bail!("attempted to update compile-only test");
                 }
             },
@@ -430,15 +431,11 @@ impl<F> UnitTestRunner<'_, '_, '_, F> {
     }
 
     fn compile_inner(&mut self, is_reference: bool) -> eyre::Result<PagedDocument> {
-        let inputs = self.test.inputs(self.project_runner.project);
-        let library = augmented_library_provider_with_inputs(inputs);
-
         let Warned { output, warnings } = compile::compile(
             &self.project_runner.providers.unit_world(
                 self.project_runner.project,
                 self.test,
                 is_reference,
-                Some(&*library),
             ),
             self.project_runner.config.warnings,
         );
