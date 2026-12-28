@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use typst::Library;
 use typst::World;
 use typst::diag::FileResult;
@@ -83,14 +85,14 @@ impl ProvideFont for FontStore {
 }
 
 /// A builder for [`ComposedWorld`].
-pub struct ComposedWorldBuilder<'w> {
-    files: Option<&'w dyn ProvideFile>,
-    fonts: Option<&'w dyn ProvideFont>,
-    library: Option<&'w LazyHash<Library>>,
-    datetime: Option<&'w Time>,
+pub struct ComposedWorldBuilder {
+    files: Option<Arc<dyn ProvideFile>>,
+    fonts: Option<Arc<dyn ProvideFont>>,
+    library: Option<Arc<LazyHash<Library>>>,
+    datetime: Option<Arc<Time>>,
 }
 
-impl ComposedWorldBuilder<'_> {
+impl ComposedWorldBuilder {
     /// Creates a new builder.
     pub fn new() -> Self {
         Self {
@@ -102,9 +104,9 @@ impl ComposedWorldBuilder<'_> {
     }
 }
 
-impl<'w> ComposedWorldBuilder<'w> {
+impl ComposedWorldBuilder {
     /// Configure the file provider.
-    pub fn file_provider(self, value: &'w dyn ProvideFile) -> Self {
+    pub fn file_provider(self, value: Arc<dyn ProvideFile>) -> Self {
         Self {
             files: Some(value),
             ..self
@@ -112,7 +114,7 @@ impl<'w> ComposedWorldBuilder<'w> {
     }
 
     /// Configure the font provider.
-    pub fn font_provider(self, value: &'w dyn ProvideFont) -> Self {
+    pub fn font_provider(self, value: Arc<dyn ProvideFont>) -> Self {
         Self {
             fonts: Some(value),
             ..self
@@ -120,7 +122,7 @@ impl<'w> ComposedWorldBuilder<'w> {
     }
 
     /// Configure the library.
-    pub fn library_provider(self, value: &'w LazyHash<Library>) -> Self {
+    pub fn library_provider(self, value: Arc<LazyHash<Library>>) -> Self {
         Self {
             library: Some(value),
             ..self
@@ -128,7 +130,7 @@ impl<'w> ComposedWorldBuilder<'w> {
     }
 
     /// Configure the datetime.
-    pub fn datetime_provider(self, value: &'w Time) -> Self {
+    pub fn datetime_provider(self, value: Arc<Time>) -> Self {
         Self {
             datetime: Some(value),
             ..self
@@ -138,14 +140,14 @@ impl<'w> ComposedWorldBuilder<'w> {
     /// Build the world with the configured providers.
     ///
     /// Panics if a provider is missing.
-    pub fn build(self, id: FileId) -> ComposedWorld<'w> {
+    pub fn build(self, id: FileId) -> ComposedWorld {
         self.try_build(id).unwrap()
     }
 
     /// Build the world with the configured providers.
     ///
     /// Returns `None` if a provider is missing.
-    pub fn try_build(self, id: FileId) -> Option<ComposedWorld<'w>> {
+    pub fn try_build(self, id: FileId) -> Option<ComposedWorld> {
         Some(ComposedWorld {
             files: self.files?,
             fonts: self.fonts?,
@@ -156,7 +158,7 @@ impl<'w> ComposedWorldBuilder<'w> {
     }
 }
 
-impl Default for ComposedWorldBuilder<'_> {
+impl Default for ComposedWorldBuilder {
     fn default() -> Self {
         Self::new()
     }
@@ -164,24 +166,24 @@ impl Default for ComposedWorldBuilder<'_> {
 
 /// A shim around the various provider traits which together implement a whole
 /// [`World`].
-pub struct ComposedWorld<'w> {
-    files: &'w dyn ProvideFile,
-    fonts: &'w dyn ProvideFont,
-    library: &'w LazyHash<Library>,
-    datetime: &'w Time,
+pub struct ComposedWorld {
+    files: Arc<dyn ProvideFile>,
+    fonts: Arc<dyn ProvideFont>,
+    library: Arc<LazyHash<Library>>,
+    datetime: Arc<Time>,
     id: FileId,
 }
 
-impl<'w> ComposedWorld<'w> {
+impl ComposedWorld {
     /// Creates a new builder.
-    pub fn builder() -> ComposedWorldBuilder<'w> {
+    pub fn builder() -> ComposedWorldBuilder {
         ComposedWorldBuilder::new()
     }
 }
 
-impl World for ComposedWorld<'_> {
+impl World for ComposedWorld {
     fn library(&self) -> &LazyHash<Library> {
-        self.library
+        &self.library
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
@@ -209,7 +211,7 @@ impl World for ComposedWorld<'_> {
     }
 }
 
-impl DiagnosticWorld for ComposedWorld<'_> {
+impl DiagnosticWorld for ComposedWorld {
     fn name(&self, id: FileId) -> String {
         format!("{id:?}")
     }
@@ -235,35 +237,44 @@ pub(crate) mod test_utils {
         VirtualFileProvider::from_slots(map)
     }
 
-    pub(crate) static TEST_FONT_PROVIDER: LazyLock<VirtualFontProvider> = LazyLock::new(|| {
-        let fonts: Vec<_> = typst_assets::fonts()
-            .flat_map(|data| Font::iter(Bytes::new(data)))
-            .collect();
+    pub(crate) static TEST_FONT_PROVIDER: LazyLock<Arc<VirtualFontProvider>> =
+        LazyLock::new(|| {
+            let fonts: Vec<_> = typst_assets::fonts()
+                .flat_map(|data| Font::iter(Bytes::new(data)))
+                .collect();
 
-        let book = FontBook::from_fonts(&fonts);
-        VirtualFontProvider::new(book, fonts)
-    });
+            let book = FontBook::from_fonts(&fonts);
+            Arc::new(VirtualFontProvider::new(book, fonts))
+        });
 
     pub(crate) static TEST_DEFAULT_LIBRARY_PROVIDER: LazyLock<Library> =
         LazyLock::new(Library::default);
 
-    pub(crate) static TEST_DATETIME_PROVIDER: LazyLock<Time> =
-        LazyLock::new(|| Time::fixed_timestamp(0).unwrap());
+    pub(crate) static TEST_DATETIME_PROVIDER: LazyLock<Arc<Time>> =
+        LazyLock::new(|| Arc::new(Time::fixed_timestamp(0).unwrap()));
 
-    pub(crate) fn virtual_world<'w>(
+    pub(crate) fn virtual_world(source: Source) -> ComposedWorld {
+        virtual_world_with(source, |_| {})
+    }
+
+    pub(crate) fn virtual_world_with(
         source: Source,
-        files: &'w mut VirtualFileProvider,
-        library: &'w LazyHash<Library>,
-    ) -> ComposedWorld<'w> {
+        mut f: impl FnMut(&mut VirtualFileProvider),
+    ) -> ComposedWorld {
+        let mut files = VirtualFileProvider::new();
         files
             .slots_mut()
             .insert(source.id(), VirtualFileSlot::from_source(source.clone()));
 
+        f(&mut files);
+
+        let library = Arc::new(LazyHash::new(Library::default()));
+
         ComposedWorld::builder()
-            .file_provider(files)
-            .font_provider(&*TEST_FONT_PROVIDER)
+            .file_provider(Arc::new(files))
+            .font_provider(TEST_FONT_PROVIDER.clone())
             .library_provider(library)
-            .datetime_provider(&TEST_DATETIME_PROVIDER)
+            .datetime_provider(TEST_DATETIME_PROVIDER.clone())
             .build(source.id())
     }
 }

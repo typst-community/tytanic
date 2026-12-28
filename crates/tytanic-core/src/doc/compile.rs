@@ -81,11 +81,8 @@ pub fn compile(world: &dyn World, warnings: Warnings) -> Warned<Result<PagedDocu
 #[cfg(test)]
 mod tests {
     use typst::syntax::Source;
-    use typst::{Library, LibraryExt};
-    use typst_utils::LazyHash;
 
     use super::*;
-    use crate::world_builder::file::VirtualFileProvider;
     use crate::world_builder::test_utils;
 
     const TEST_PASS: &str = "Hello World";
@@ -94,10 +91,8 @@ mod tests {
 
     #[test]
     fn test_compile_pass_ignore_warnings() {
-        let mut files = VirtualFileProvider::new();
-        let library = LazyHash::new(Library::default());
         let source = Source::detached(TEST_PASS);
-        let world = test_utils::virtual_world(source, &mut files, &library);
+        let world = test_utils::virtual_world(source);
 
         let Warned { output, warnings } = compile(&world, Warnings::Ignore);
         assert!(output.is_ok());
@@ -106,10 +101,8 @@ mod tests {
 
     #[test]
     fn test_compile_pass_emit_warnings() {
-        let mut files = VirtualFileProvider::new();
-        let library = LazyHash::new(Library::default());
         let source = Source::detached(TEST_PASS);
-        let world = test_utils::virtual_world(source, &mut files, &library);
+        let world = test_utils::virtual_world(source);
 
         let Warned { output, warnings } = compile(&world, Warnings::Emit);
         assert!(output.is_ok());
@@ -118,10 +111,8 @@ mod tests {
 
     #[test]
     fn test_compile_pass_promote_warnings() {
-        let mut files = VirtualFileProvider::new();
-        let library = LazyHash::new(Library::default());
         let source = Source::detached(TEST_PASS);
-        let world = test_utils::virtual_world(source, &mut files, &library);
+        let world = test_utils::virtual_world(source);
 
         let Warned { output, warnings } = compile(&world, Warnings::Promote);
         assert!(output.is_ok());
@@ -130,10 +121,8 @@ mod tests {
 
     #[test]
     fn test_compile_warn_ignore_warnings() {
-        let mut files = VirtualFileProvider::new();
-        let library = LazyHash::new(Library::default());
         let source = Source::detached(TEST_WARN);
-        let world = test_utils::virtual_world(source, &mut files, &library);
+        let world = test_utils::virtual_world(source);
 
         let Warned { output, warnings } = compile(&world, Warnings::Ignore);
         assert!(output.is_ok());
@@ -142,10 +131,8 @@ mod tests {
 
     #[test]
     fn test_compile_warn_emit_warnings() {
-        let mut files = VirtualFileProvider::new();
-        let library = LazyHash::new(Library::default());
         let source = Source::detached(TEST_WARN);
-        let world = test_utils::virtual_world(source, &mut files, &library);
+        let world = test_utils::virtual_world(source);
 
         let Warned { output, warnings } = compile(&world, Warnings::Emit);
         assert!(output.is_ok());
@@ -154,10 +141,8 @@ mod tests {
 
     #[test]
     fn test_compile_warn_promote_warnings() {
-        let mut files = VirtualFileProvider::new();
-        let library = LazyHash::new(Library::default());
         let source = Source::detached(TEST_WARN);
-        let world = test_utils::virtual_world(source, &mut files, &library);
+        let world = test_utils::virtual_world(source);
 
         let Warned { output, warnings } = compile(&world, Warnings::Promote);
         assert_eq!(output.unwrap_err().0.len(), 1);
@@ -166,10 +151,8 @@ mod tests {
 
     #[test]
     fn test_compile_fail_ignore_warnings() {
-        let mut files = VirtualFileProvider::new();
-        let library = LazyHash::new(Library::default());
         let source = Source::detached(TEST_FAIL);
-        let world = test_utils::virtual_world(source, &mut files, &library);
+        let world = test_utils::virtual_world(source);
 
         let Warned { output, warnings } = compile(&world, Warnings::Ignore);
         assert_eq!(output.unwrap_err().0.len(), 1);
@@ -178,10 +161,8 @@ mod tests {
 
     #[test]
     fn test_compile_fail_emit_warnings() {
-        let mut files = VirtualFileProvider::new();
-        let library = LazyHash::new(Library::default());
         let source = Source::detached(TEST_FAIL);
-        let world = test_utils::virtual_world(source, &mut files, &library);
+        let world = test_utils::virtual_world(source);
 
         let Warned { output, warnings } = compile(&world, Warnings::Emit);
         assert_eq!(output.unwrap_err().0.len(), 1);
@@ -190,10 +171,8 @@ mod tests {
 
     #[test]
     fn test_compile_fail_promote_warnings() {
-        let mut files = VirtualFileProvider::new();
-        let library = LazyHash::new(Library::default());
         let source = Source::detached(TEST_FAIL);
-        let world = test_utils::virtual_world(source, &mut files, &library);
+        let world = test_utils::virtual_world(source);
 
         let Warned { output, warnings } = compile(&world, Warnings::Promote);
         assert_eq!(output.unwrap_err().0.len(), 2);

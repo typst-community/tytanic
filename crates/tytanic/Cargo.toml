@@ -43,6 +43,7 @@ clap = { workspace = true, features = ["derive", "env", "wrap_help"] }
 clap_complete.workspace = true
 clap_mangen.workspace = true
 color-eyre.workspace = true
+comemo.workspace = true
 ctrlc.workspace = true
 ecow.workspace = true
 fontdb.workspace = true

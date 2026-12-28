@@ -2,8 +2,8 @@ use std::io::Write;
 
 use color_eyre::eyre;
 use termcolor::Color;
-use tytanic_core::Id;
-use tytanic_core::test::Test;
+use tytanic_core::test::Id;
+use tytanic_core::test::TestRef;
 use tytanic_filter::test_set::builtin::dsl;
 use tytanic_filter::test_set::eval;
 use tytanic_utils::fmt::Term;
@@ -26,7 +26,7 @@ pub fn run(ctx: &mut Context, args: &Args) -> eyre::Result<()> {
     let mut filter = ctx.filter(&args.filter)?;
 
     if let Some(exact) = filter.exact()
-        && exact.expected().contains(&Id::template())
+        && exact.expected().iter().any(Id::is_template)
     {
         writeln!(ctx.ui.error()?, "Cannot delete template test")?;
         eyre::bail!(OperationFailure);
@@ -53,7 +53,7 @@ pub fn run(ctx: &mut Context, args: &Args) -> eyre::Result<()> {
     }
 
     for test in suite.matched() {
-        if let Test::Unit(test) = test {
+        if let TestRef::Unit(test) = test {
             test.delete(&project)?;
         }
     }

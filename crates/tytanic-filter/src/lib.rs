@@ -22,7 +22,7 @@ use thiserror::Error;
 use tytanic_core::filter::Filter;
 use tytanic_core::filter::FilterState;
 use tytanic_core::project::Project;
-use tytanic_core::test::Test;
+use tytanic_core::test::AsTestRef;
 
 use crate::exact::ExactFilter;
 use crate::exact::ExactFilterState;
@@ -114,7 +114,12 @@ pub struct CombinedFilterState<'f> {
 impl FilterState for CombinedFilterState<'_> {
     type Error = Error;
 
-    fn filter(&mut self, project: &Project, test: &Test) -> Result<bool, Self::Error> {
+    fn filter<T>(&mut self, project: &Project, test: T) -> Result<bool, Self::Error>
+    where
+        T: AsTestRef,
+    {
+        let test = test.as_test_ref();
+
         if let Some(exact) = &mut self.exact
             && exact.filter(project, test)?
         {

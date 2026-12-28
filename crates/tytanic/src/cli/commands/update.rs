@@ -59,7 +59,7 @@ pub fn run(ctx: &mut Context, args: &Args) -> eyre::Result<()> {
     let mut filter = ctx.filter(&args.filter)?;
 
     if let Some(exact) = filter.exact()
-        && exact.expected().contains(&Id::template())
+        && exact.expected().iter().any(Id::is_template)
     {
         writeln!(ctx.ui.error()?, "Cannot update template test")?;
         eyre::bail!(OperationFailure);
@@ -71,10 +71,7 @@ pub fn run(ctx: &mut Context, args: &Args) -> eyre::Result<()> {
 
     let mut illegal_tests = vec![];
     for test in suite.matched() {
-        if !test
-            .as_unit_test()
-            .is_some_and(|t| t.kind().is_persistent())
-        {
+        if !test.as_unit().is_some_and(|t| t.kind().is_persistent()) {
             illegal_tests.push(test);
         }
     }

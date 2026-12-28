@@ -35,3 +35,19 @@ fn test_update_reports_reference_optimization_220() {
         res.output()
     );
 }
+
+#[test]
+fn test_update_template() {
+    let env = fixture::Environment::default_package();
+    let res = env.run_tytanic(["update", "@template"]);
+
+    insta::assert_snapshot!(res.output(), @r"
+    --- CODE: 2
+    --- STDOUT:
+
+    --- STDERR:
+    error: Cannot update template test
+
+    --- END
+    ");
+}

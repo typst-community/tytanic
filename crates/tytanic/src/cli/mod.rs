@@ -275,14 +275,24 @@ impl Context<'_> {
             // TODO(tinger): Attach test id.
             if let Some(error) = error.downcast_ref::<ParseIdError>() {
                 match error {
-                    ParseIdError::InvalidFragment => {
+                    ParseIdError::Invalid(_) => {
                         writeln!(
                             self.ui.error()?,
                             "A test identifier must not contain other characters than non-alphanumeric, hyphens and underscores"
                         )?;
                     }
-                    ParseIdError::Empty => {
-                        writeln!(self.ui.error()?, "A test identifier must not be empty")?;
+                    ParseIdError::UnexpectedKind { expected, given } => {
+                        writeln!(
+                            self.ui.error()?,
+                            "Expected to parse a {expected} test identifier, but got {given}",
+                        )?;
+                    }
+                    ParseIdError::NotUtf8(path) => {
+                        writeln!(
+                            self.ui.error()?,
+                            "A test identifier must be valid UTF-8, but {} is not",
+                            path.display(),
+                        )?;
                     }
                 }
 
